@@ -11,7 +11,8 @@ import { hexId, MAX_RUNS, readRecord, repairId, startState, summary, writeRecord
 import { repairGraph, repairRuntime } from "./workflow.js";
 
 export type ModelResponse = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: FailureKind };
-export type InvokeTirion = (prompt: string) => Promise<ModelResponse>;
+export interface InvocationBinding { readonly category: Category; readonly sourceHash: string; readonly proposalId: string; readonly slot: number }
+export type InvokeTirion = (prompt: string, binding?: InvocationBinding) => Promise<ModelResponse>;
 export interface DetectionInput { readonly revision: string; readonly evidenceHash: string; readonly groups: readonly FailureGroup[] }
 export interface RepairDependencies {
   readonly readSource: ReadSource;
@@ -30,7 +31,7 @@ export function offlineRepairBlocked({ state, checkpoint }: StoredRepair): boole
     const attempts = state.attempts[category];
     const prior = attempts.at(-1);
     return !attempts[Number(slot) - 1] && prior?.status !== "pending-verification" &&
-      !(prior?.status === "rejected" && ["unsafe-result", "source-changed"].includes(prior.reason));
+      !(prior?.status === "rejected" && ["unsafe-result", "source-changed", "budget-exhausted"].includes(prior.reason));
   }) ?? false;
 }
 
@@ -180,13 +181,13 @@ async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial:
       if (attempt?.status === "reserved") return { recoveredReservation: true };
       const previous = state.attempts[category].at(-1);
       if (attempt || previous?.status === "pending-verification" ||
-          (previous?.status === "rejected" && ["unsafe-result", "source-changed"].includes(previous.reason))) return { skipped: true };
+          (previous?.status === "rejected" && ["unsafe-result", "source-changed", "budget-exhausted"].includes(previous.reason))) return { skipped: true };
       if (slot !== state.attempts[category].length + 1) throw new Error("Nonsequential attempt.");
       if (offline) throw new Error("Unexpected offline provider invocation.");
       const prompt = buildPrompt(request.id, await sourceFor(category), groupFor(category));
       // The reservation survives a crash even if the subprocess never starts or never returns.
       await mutate(current => ({ ...current, state: markAttempt(current.state, category, slot, { status: "reserved" }) }));
-      try { response = await deps.invoke(prompt); }
+      try { response = await deps.invoke(prompt, { category, sourceHash: request.hash, proposalId: request.id, slot }); }
       catch { response = { ok: false, reason: "launch-failed" }; }
       return { attempted: true };
     }

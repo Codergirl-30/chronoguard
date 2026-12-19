@@ -10,7 +10,7 @@ import { repairGraph, REPAIR_WORKFLOW, stepId } from "./workflow.js";
 export const hexId = /^[a-f0-9]{64}$/;
 export const MAX_RUNS = 10;
 export const FAILURE_KINDS = ["timeout", "output-limit", "launch-failed", "provider-failed", "malformed-response",
-  "unsafe-result", "invalid-proposal", "source-changed", "interrupted"] as const;
+  "unsafe-result", "invalid-proposal", "source-changed", "interrupted", "budget-exhausted"] as const;
 export type FailureKind = typeof FAILURE_KINDS[number];
 export type Attempt = { readonly status: "reserved" } | { readonly status: "rejected"; readonly reason: FailureKind } |
   { readonly status: "pending-verification"; readonly proposal: Proposal };
