@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -69,19 +70,57 @@ test("a killed worker replays its uncommitted batch, rejects a concurrent worker
   const spec = fixtureSpec();
   const id = jobIdFor(spec);
   t.after(() => clean(id));
+  const started = performance.now();
   const child = fork(fileURLToPath(new URL("./crash-worker.ts", import.meta.url)), [JSON.stringify(spec)], {
-    execArgv: ["--import", "tsx"], env: { TSX_DISABLE_CACHE: "1" }, stdio: ["ignore", "ignore", "inherit", "ipc"]
+    execArgv: ["--import", "tsx"], env: { TSX_DISABLE_CACHE: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"]
   });
+  const milestones = new Map<string, number>();
+  const mark = (stage: string) => { if (!milestones.has(stage)) milestones.set(stage, Math.round(performance.now() - started)); };
+  child.once("spawn", () => mark("spawn"));
+  let stdoutBytes = 0, stderrBytes = 0, stderrTail = "";
+  child.stdout!.on("data", (chunk: Buffer) => { stdoutBytes += chunk.length; });
+  child.stderr!.on("data", (chunk: Buffer) => {
+    stderrBytes += chunk.length;
+    stderrTail = (stderrTail + chunk.subarray(-2048).toString("utf8")).slice(-2048);
+  });
+  const diagnostics = () => ({ milestonesMs: Object.fromEntries(milestones), stdoutBytes, stderrBytes,
+    // Print recognized diagnostics only, not raw stderr, local paths or environment values.
+    stderrSignals: stderrTail.match(/Crash fixture (?:IPC send failed|returned before its batch boundary) \([A-Za-z0-9_-]+\)|\b(?:ERR_[A-Z0-9_]+|SQLITE_[A-Z0-9_]+)\b|database is locked/g)?.slice(-8) ?? []
+  });
+  let childError: string | undefined;
   const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
-    child.once("exit", (code, signal) => resolve({ code, signal }));
-    child.once("error", () => resolve({ code: null, signal: null }));
+    // close follows exit (or a failed spawn) and gives piped stderr time to drain.
+    child.once("close", (code, signal) => resolve({ code, signal }));
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      childError = error.code && /^[A-Z0-9_]+$/.test(error.code) ? error.code : "unknown";
+      mark("child-error");
+    });
   });
+  child.once("disconnect", () => mark("ipc-disconnected"));
+  const boundary = new Promise<{ batchId: string }>((resolve, reject) => {
+    child.on("message", value => {
+      const message = value as { stage?: string; ready?: boolean; batchId?: string } | null;
+      if (message?.ready === true && typeof message.batchId === "string" && /^[a-f0-9]{64}$/.test(message.batchId)) {
+        mark("second-batch-computed");
+        resolve({ batchId: message.batchId });
+      } else if (message?.stage === "worker-entered" || message?.stage === "omega-loaded" || message?.stage === "first-batch-computed") {
+        mark(message.stage);
+      } else {
+        reject(new Error(`Crash fixture sent an invalid IPC message: ${JSON.stringify(diagnostics())}`));
+      }
+    });
+  });
+  const deadline = new AbortController();
   try {
     const message = await Promise.race([
-      new Promise<{ batchId: string }>(resolve => child.once("message", value => resolve(value as { batchId: string }))),
-      exit.then(result => { throw new Error(`Crash fixture exited before its checkpoint: ${JSON.stringify(result)}`); }),
-      delay(45_000, undefined, { ref: false }).then(() => { throw new Error("Crash fixture did not reach its batch boundary."); })
+      boundary,
+      exit.then(result => { throw new Error(`Crash fixture closed before its checkpoint: ${JSON.stringify({ ...result, childError, ...diagnostics() })}`); }),
+      delay(45_000, undefined, { ref: false, signal: deadline.signal }).then(() => {
+        throw new Error(`Crash fixture did not reach its batch boundary: ${JSON.stringify({ childError, ...diagnostics() })}`);
+      })
     ]);
+    deadline.abort();
+    t.diagnostic(`Crash fixture entered its batch boundary: ${JSON.stringify(diagnostics())}`);
     const running = await inspectJob(id);
     assert.equal(running.status, "running");
     assert.equal(running.batchesCompleted, 1);
@@ -102,6 +141,7 @@ test("a killed worker replays its uncommitted batch, rejects a concurrent worker
     assert.equal(new Set(resumed.batchIds).size, resumed.batchesCompleted);
     assert.deepEqual(resumed.report, expected);
   } finally {
+    deadline.abort();
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await exit;
   }
