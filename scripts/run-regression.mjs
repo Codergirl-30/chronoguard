@@ -16,7 +16,8 @@ const suites = [
   'tests/verification/auth.test.ts',
   'tests/supervisor/recovery.test.ts',
   'tests/dashboard/dashboard.test.ts',
-  'tests/quality/sonar.test.ts'
+  'tests/quality/sonar.test.ts',
+  'tests/night-watch/watch.test.ts'
 ];
 const destination = 'coverage/lcov.info';
 if (coverage) mkdirSync('coverage', { recursive: true });

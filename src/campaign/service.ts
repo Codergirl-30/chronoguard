@@ -15,7 +15,10 @@ export interface Dependencies { readSource: ReadSource; provider?: { mode: "mock
 export interface Event { campaignId: string; event: "claimed" | "checkpoint" | "stopped" | "provider-reserved"; at: string; checkpoint: string | null; run: number; stage?: string }
 export interface Controls { signal?: AbortSignal; log?: (event: Event) => void;
   /** Trusted integration probe: after the child returns, before any parent stage commit. */
-  afterChild?: (stage: string, id: string) => Promise<void> }
+  afterChild?: (stage: string, id: string) => Promise<void>;
+  /** An outer scheduler may hold the shared supervisor lease around each child. */
+  claimChild?: (kind: "detection" | "repair" | "verification", id: string) => Promise<() => Promise<void>>;
+  allowProvider?: () => boolean }
 
 async function project(id: string, { state, checkpoint }: Snapshot) {
   const plan = partitions(state.config);
@@ -139,6 +142,10 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
       await controls.afterChild?.(stage, childId);
       staged = state => update(reused ? { ...state, reconciled: [...state.reconciled, { kind, id: childId, run, at: now() }] } : state);
     };
+    const withChild = async <T>(kind: "detection" | "repair" | "verification", childId: string, work: () => Promise<T>) => {
+      const release = await controls.claimChild?.(kind, childId);
+      try { return await work(); } finally { await release?.(); }
+    };
     const engine = runtime(workflow, async action => {
       stage = action;
       const state = saved.state;
@@ -148,7 +155,7 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
         if (!state.planned || state.detections.length !== index) throw new Error("Unexpected detection handoff.");
         // The native reader checks the complete tracked source scope on every call.
         await boundRead("auth", config.revision);
-        const result = await detect(plan[index]);
+        const result = await withChild("detection", plan[index].id, () => detect(plan[index]));
         await childDone("detection", result.receipt.id, result.reused, current => ({ ...current, detections: [...current.detections, result.receipt] }));
       } else if (action === "consolidate") {
         if (state.detections.length !== plan.length) throw new Error("Incomplete detection ledger.");
@@ -161,7 +168,7 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
           const detection = state.detections.find(row => row.id === assignment.detectionId)!;
           const invoke: InvokeTirion = async (prompt, binding) => {
             if (controls.signal?.aborted) return { ok: false, reason: "interrupted" };
-            if (accountingFailed) return { ok: false, reason: "unsafe-result" };
+            if (accountingFailed || controls.allowProvider?.() === false) return { ok: false, reason: "unsafe-result" };
             if (!binding || !assignment.categories.includes(binding.category) || binding.sourceHash !== hashes[binding.category] ||
                 binding.proposalId !== proposalId(assignment.detectionId, detection.evidenceHash, binding.category, binding.sourceHash) ||
                 (binding.slot !== 1 && binding.slot !== 2)) {
@@ -186,7 +193,7 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
               return response;
             } catch { accountingFailed = true; return { ok: false, reason: "unsafe-result" }; }
           };
-          const result = await repair(assignment, detection, config.revision, { readSource: boundRead, invoke });
+          const result = await withChild("repair", assignment.id, () => repair(assignment, detection, config.revision, { readSource: boundRead, invoke }));
           if (accountingFailed) throw new Error("Campaign request accounting failed.");
           await childDone("repair", assignment.id, result.reused, current => ({ ...current, repairs: [...current.repairs, result.receipt] }));
         }
@@ -194,12 +201,14 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
         const auth = state.repairs.find(row => row.attempts.some(attempt => attempt.category === "auth" && attempt.statuses.includes("pending-verification")));
         if (auth) {
           await boundRead("auth", config.revision);
+          let release: (() => Promise<void>) | undefined;
           const result = await verify(auth.assignment.id, false, async verificationId => {
             const intent = { id: verificationId, repairId: auth.assignment.id };
             if (saved.state.verificationIntent) {
               if (!same(saved.state.verificationIntent, intent)) throw new Error("Campaign verification plan changed.");
             } else await save(current => ({ ...current, state: { ...current.state, verificationIntent: intent } }));
-          });
+            release = await controls.claimChild?.("verification", verificationId);
+          }).finally(async () => release?.());
           await childDone("verification", result.receipt.id, result.reused, current => ({ ...current, verification: result.receipt }));
         }
       } else if (action !== "report") throw new Error("Unrecognized campaign stage.");

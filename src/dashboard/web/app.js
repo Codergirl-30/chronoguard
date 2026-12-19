@@ -559,6 +559,20 @@ function repositoryQuality() {
     p(`Revision ${analysis.revision} · Analysis ${analysis.analysisId}`,'meta'),p(analysis.referenceUrl,'meta'),
     rows.length ? table(['Reported metric','Value'],rows) : p('No metrics were supplied for this analysis.','lede'));
 }
+function nightWatchSection(watch) {
+  const time = ms => `${Math.floor(ms/3600000)}h ${Math.floor(ms/60000)%60}m ${Math.floor(ms/1000)%60}s`;
+  return el('section','',el('h2','','Night Watch investigation service'),
+    p(`${watch.mode === 'rehearsal' ? 'Rehearsal · does not qualify' : 'Overnight schedule · qualification not asserted'} · ${watch.status}`,'eyebrow'),
+    p(`${time(watch.elapsedMs)} wall time · ${time(watch.longestObservedSessionMs)} longest observed session · ${time(watch.durationsMs.active)} active · ${time(watch.durationsMs.waiting)} waiting · ${time(watch.durationsMs.unobserved)} unobserved`),
+    p(`${watch.coverage.uniqueScenarios} distinct inputs · ${watch.coverage.uniqueReproductions} unique reproductions · ${watch.coverage.categories.length} defect categories.`),
+    table(['Investigation','State','Campaign'],watch.investigations.map(task=>[task.id,[task.status,task.reason].filter(Boolean).join(' · '),task.campaignId ?? '—'])),
+    p(`Recovery records: ${watch.recovery.length}. Provider reservations recorded: ${watch.provider.recordedReservations}/${watch.provider.budget}${watch.provider.accountingComplete ? '' : ' (accounting incomplete)'}.`),
+    p(`Saved repository quality evidence: ${watch.qualityEvidence.sonarQube.status}${watch.qualityEvidence.sonarQube.status === 'available' ? ` · reported gate ${watch.qualityEvidence.sonarQube.evidence.qualityGate} · manual import` : ''}.`),
+    p(`Restricted authentication verification: ${watch.verification?.report.verdict ?? 'not recorded'}.`),
+    watch.repairs.length ? table(['Category','Proposal','Verification'],watch.repairs.map(row=>[row.category,row.proposalId ?? row.proposalStatus,row.verificationStatus])) : null,
+    watch.recovery.length ? table(['Date (UTC)','Recovery event','Investigation'],watch.recovery.map(row=>[row.at,row.event,row.task ?? '—'])) : null,
+    el('h3','','Human review'),el('ul','',watch.humanReview.map(note=>el('li','',note))));
+}
 function dossier(print = false) {
   const s = data.summary;
   return el('article','paper',p('CHRONOGUARD / THE MIDNIGHT BUREAU / MORNING DOSSIER','eyebrow'),el('h1','','The future leaves clues.'),
@@ -567,7 +581,7 @@ function dossier(print = false) {
     el('section','',el('h2','','Executive summary'),p(s?`${s.totalScenarios} scenarios examined, ${s.passedScenarios} passed, ${s.failedScenarios} mismatched across ${activeCases().length} categories. ${s.executionErrors} execution errors; ${s.unsupportedScenarios} unsupported.`:'No completed detection totals available.'),
       table(['Case','Technical scope','Reproductions'],order.map(key=>[`CASE ${names[key][0]} / ${names[key][1]}`,category(key),rowsFor(key).length]))),
     el('section','',el('h2','','Proposed repairs'),proposals(false)),
-    verificationBlock(),repositoryQuality(),el('section','',el('h2','','Recovery record'),recovery()),
+    verificationBlock(),repositoryQuality(),data.nightWatch ? nightWatchSection(data.nightWatch) : null,el('section','',el('h2','','Recovery record'),recovery()),
     el('section','',el('h2','','Unresolved findings and limits'),data.notices.map(message=>p(message)),
       p('This report describes synthetic runs. Unsupported cases are not evidence of defects. No patch was applied or deployed. Restricted semantic verification is not execution in a sandbox or a proof for untested inputs.'),
       p('Reproduced categories without passing linked verification: '+(order.filter(key=>rowsFor(key).length && !(key==='auth' && data.verification?.report?.verdict==='passed')).map(category).join('; ') || 'none in this selection.'))),

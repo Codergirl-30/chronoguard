@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { AgentWorkflowCheckpoint, WorkflowRunRecord } from "@future-agi/omega-core";
 import { reportReference } from "../orchestration/job.js";
+import { inspectWatch } from "../night-watch/report.js";
 import { qualityForRevision } from "../quality/store.js";
 import { ownerAlive, unpackRecord } from "../orchestration/store.js";
 import { REPO_ROOT } from "../repair/native.js";
@@ -13,7 +14,7 @@ import { DEFAULT_ZONES, parseInstant, type Category, type Scenario } from "../te
 import { readVerificationRecord, verificationView } from "../verification/workflow.js";
 import { idPattern, snapshot, Unavailable } from "./snapshot.js";
 
-export interface Selection { detection: string; repair?: string; verification?: string }
+export interface Selection { detection: string; repair?: string; verification?: string; watch?: string }
 export type Reader = (id: string) => Promise<WorkflowRunRecord>;
 const safeId = (value: string) => typeof value === "string" && idPattern.test(value);
 function instant(value: string) {
@@ -63,7 +64,7 @@ async function accounting(job: Job, read: Reader) {
 }
 
 export async function loadDashboard(selection: Selection, read: Reader = snapshot) {
-  for (const id of [selection.detection, selection.repair, selection.verification]) {
+  for (const id of [selection.detection, selection.repair, selection.verification, selection.watch]) {
     if (id !== undefined && !safeId(id)) throw new Error("Invalid selection.");
   }
   const notices: string[] = [];
@@ -156,7 +157,15 @@ export async function loadDashboard(selection: Selection, read: Reader = snapsho
         report: report ? { verdict: report.verdict, planned: report.planned, passed: report.passed, failed: report.failed, unsupported: report.unsupported, notRun: report.notRun } : null };
     } catch (error) { notices.push(error instanceof Unavailable ? "Verification snapshot unavailable." : "Verification damaged or not bound to the selected proposal."); return null; }
   })();
-  return { schemaVersion: 1, selection, revision: state.spec.sourceRevision, range: { from: state.spec.from, to: state.spec.to, reference: state.spec.referenceDate },
+  let nightWatch = null;
+  if (selection.watch) {
+    try {
+      const report = await inspectWatch(selection.watch);
+      if (report.revision !== state.spec.sourceRevision) throw new Error("Unrelated watch revision.");
+      nightWatch = report;
+    } catch { notices.push("Night Watch report unavailable or not bound to the selected revision."); }
+  }
+  return { schemaVersion: 1, selection, nightWatch, revision: state.spec.sourceRevision, range: { from: state.spec.from, to: state.spec.to, reference: state.spec.referenceDate },
     seed: state.spec.seed, summary: summary ? { totalScenarios: summary.totalScenarios, passedScenarios: summary.passedScenarios, failedScenarios: summary.failedScenarios,
       executionErrors: summary.executionErrors, unsupportedScenarios: summary.unsupportedScenarios } : null,
     categories: CATEGORIES.map(category => ({ category, count: evidence.filter(item => item.scenario.category === category).length })),

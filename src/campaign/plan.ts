@@ -12,6 +12,9 @@ export interface CampaignConfig {
   years: number;
   seed: number;
   limit: number;
+  /** Optional bounded window and identity scope for scheduled investigations. */
+  window?: Pick<JobSpec, "from" | "to" | "referenceDate">;
+  scope?: string;
 }
 export interface Partition { id: string; spec: JobSpec }
 export interface EvidenceRef { category: Category; scenarioId: string; fingerprint: string }
@@ -24,14 +27,17 @@ export const MAX_YEARS = 12;
 export const MAX_REQUESTS = 6;
 
 export function normalize(config: CampaignConfig): CampaignConfig {
-  const { revision, mode, requestBudget, firstYear, years, seed, limit } = config;
+  const { revision, mode, requestBudget, firstYear, years, seed, limit, window, scope } = config;
   if (typeof revision !== "string" || !validRevision(revision) || !["offline", "mock", "live"].includes(mode) ||
       !Number.isInteger(requestBudget) || (mode === "offline" ? requestBudget !== 0 : requestBudget < 1 || requestBudget > MAX_REQUESTS) ||
       !Number.isInteger(firstYear) || firstYear < 2000 || !Number.isInteger(years) || years < 1 || years > MAX_YEARS || firstYear + years > 2100) {
     throw new Error("Invalid campaign configuration or provider budget.");
   }
-  checkedSpec({ sourceRevision: revision, seed, limit, batchSize: 50, from: `${firstYear}-01-01`, to: `${firstYear}-12-31`, referenceDate: `${firstYear}-06-15` });
-  return { revision, mode, requestBudget, firstYear, years, seed, limit };
+  if (scope !== undefined && (typeof scope !== "string" || !/^[a-f0-9]{64}$/.test(scope))) throw new Error("Invalid campaign scope.");
+  if (window !== undefined && (!window || years !== 1 || typeof window.from !== "string" || !window.from.startsWith(`${firstYear}-`))) throw new Error("Invalid campaign window.");
+  const dates = window ? { from: window.from, to: window.to, referenceDate: window.referenceDate } : undefined;
+  checkedSpec({ sourceRevision: revision, seed, limit, batchSize: 50, ...(dates ?? { from: `${firstYear}-01-01`, to: `${firstYear}-12-31`, referenceDate: `${firstYear}-06-15` }) });
+  return { revision, mode, requestBudget, firstYear, years, seed, limit, ...(dates ? { window: dates } : {}), ...(scope ? { scope } : {}) };
 }
 
 export const campaignId = (config: CampaignConfig) => fingerprint("campaign-v1", normalize(config));
@@ -39,7 +45,7 @@ export function partitions(config: CampaignConfig): Partition[] {
   return Array.from({ length: config.years }, (_, index) => {
     const year = config.firstYear + index;
     const spec = checkedSpec({ sourceRevision: config.revision, seed: config.seed, limit: config.limit, batchSize: 50,
-      from: `${year}-01-01`, to: `${year}-12-31`, referenceDate: `${year}-06-15` });
+      ...(config.window ?? { from: `${year}-01-01`, to: `${year}-12-31`, referenceDate: `${year}-06-15` }) });
     return { id: jobIdFor(spec), spec };
   });
 }

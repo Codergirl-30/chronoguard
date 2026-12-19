@@ -47,14 +47,14 @@ export function dashboardServer(port: number, selection: Selection, load = loadD
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const { values } = parseArgs({ options: { detection: { type: "string" }, repair: { type: "string" }, verification: { type: "string" }, port: { type: "string", default: "4780" }, help: { type: "boolean" } } });
-    if (values.help) console.log("node --import tsx src/dashboard/server.ts --detection ID [--repair ID] [--verification ID] [--port 4780]");
+    const { values } = parseArgs({ options: { detection: { type: "string" }, repair: { type: "string" }, verification: { type: "string" }, watch: { type: "string" }, port: { type: "string", default: "4780" }, help: { type: "boolean" } } });
+    if (values.help) console.log("node --import tsx src/dashboard/server.ts --detection ID [--repair ID] [--verification ID] [--watch ID] [--port 4780]");
     else {
-      const { detection, repair, verification } = values;
-      if (!detection || [detection, repair, verification].some(id => id !== undefined && !idPattern.test(id))) throw new Error();
+      const { detection, repair, verification, watch } = values;
+      if (!detection || [detection, repair, verification, watch].some(id => id !== undefined && !idPattern.test(id))) throw new Error();
       const port = /^\d{4,5}$/.test(values.port) ? Number(values.port) : 0;
       if (port < 1024 || port > 65535) throw new Error();
-      const server = dashboardServer(port, { detection, repair, verification });
+      const server = dashboardServer(port, { detection, repair, verification, watch });
       server.on("error", () => { console.error("ChronoGuard could not bind the loopback listener."); process.exitCode = 1; });
       server.listen(port, "127.0.0.1", () => console.log(`Midnight Bureau: http://127.0.0.1:${port}`));
     }
