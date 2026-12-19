@@ -18,7 +18,21 @@ export interface RepairDependencies {
   readonly invoke: InvokeTirion;
   readonly loadDetection?: (id: string) => Promise<DetectionInput>;
 }
-export interface RepairControls { readonly interruptAfter?: number }
+export interface RepairControls { readonly interruptAfter?: number; readonly offline?: boolean }
+
+/** Offline recovery can finish already reserved/persisted work, but cannot prepare new provider work. */
+export function offlineRepairBlocked({ state, checkpoint }: StoredRepair): boolean {
+  return checkpoint?.nextNodeIds.some(node => {
+    const [action, category, slot] = node.split("-");
+    if (!isCategory(category) || !state.selected.includes(category)) return false;
+    if (action === "request") return true;
+    if (action !== "invoke") return false;
+    const attempts = state.attempts[category];
+    const prior = attempts.at(-1);
+    return !attempts[Number(slot) - 1] && prior?.status !== "pending-verification" &&
+      !(prior?.status === "rejected" && ["unsafe-result", "source-changed"].includes(prior.reason));
+  }) ?? false;
+}
 
 async function loadCompleted(id: string): Promise<DetectionInput> {
   const input = await inspectJob(id);
@@ -65,7 +79,7 @@ export async function resumeRepair(id: string, deps: RepairDependencies, control
   return runRepair(id, null, deps, controls);
 }
 
-async function runRepair(id: string, initial: RepairState | null, deps: RepairDependencies, { interruptAfter }: RepairControls) {
+async function runRepair(id: string, initial: RepairState | null, deps: RepairDependencies, { interruptAfter, offline }: RepairControls) {
   if (interruptAfter !== undefined && (!Number.isInteger(interruptAfter) || interruptAfter < 1 || interruptAfter > 32)) throw new Error("interrupt-after must be 1–32 checkpoints.");
   const store = await openJobStore(id, initial !== null);
   try {
@@ -79,14 +93,15 @@ async function runRepair(id: string, initial: RepairState | null, deps: RepairDe
       if (state.phase === "completed") throw new Error("Repair job already completed; inspect its report.");
       if (state.owner !== null && ownerAlive(state.owner)) throw new Error("Repair job has a live worker.");
       if (state.runs >= MAX_RUNS) throw new Error("Repair recovery limit reached.");
+      if (offline && offlineRepairBlocked({ state, checkpoint })) throw new Error("Offline repair requires provider work.");
       return writeRecord(id, { ...state, phase: "running", owner: process.pid, runs: state.runs + 1 }, checkpoint, current);
     });
     if (!claimed) throw new Error("Repair claim failed.");
-    return await executeRepair(store, id, readRecord(id, claimed), deps, interruptAfter);
+    return await executeRepair(store, id, readRecord(id, claimed), deps, interruptAfter, offline);
   } finally { store.close(); }
 }
 
-async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial: StoredRepair, deps: RepairDependencies, interruptAfter?: number) {
+async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial: StoredRepair, deps: RepairDependencies, interruptAfter?: number, offline = false) {
   let saved = initial;
   let detection: DetectionInput | undefined;
   let stage: ((state: RepairState) => RepairState) | undefined;
@@ -148,6 +163,7 @@ async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial:
     if (!isCategory(category)) throw new Error("Invalid workflow category.");
     if (!state.selected.includes(category)) return { skipped: true };
     if (action === "request") {
+      if (offline) throw new Error("Unexpected offline repair request.");
       const source = await sourceFor(category);
       const proposal = proposalId(state.detectionId, state.detection!.evidenceHash, category, source.hash);
       buildPrompt(proposal, source, groupFor(category));
@@ -166,6 +182,7 @@ async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial:
       if (attempt || previous?.status === "pending-verification" ||
           (previous?.status === "rejected" && ["unsafe-result", "source-changed"].includes(previous.reason))) return { skipped: true };
       if (slot !== state.attempts[category].length + 1) throw new Error("Nonsequential attempt.");
+      if (offline) throw new Error("Unexpected offline provider invocation.");
       const prompt = buildPrompt(request.id, await sourceFor(category), groupFor(category));
       // The reservation survives a crash even if the subprocess never starts or never returns.
       await mutate(current => ({ ...current, state: markAttempt(current.state, category, slot, { status: "reserved" }) }));
@@ -201,7 +218,7 @@ async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial:
         return { state: checkpoint.phase === "finished" ? { ...state, phase: "completed", owner: null } : state, checkpoint };
       }, context.traceId);
       stage = undefined;
-      if (checkpoint.phase === "after_superstep" && ++checkpoints === interruptAfter) drain.abort();
+      if (checkpoint.phase === "after_superstep" && (++checkpoints === interruptAfter || (offline && offlineRepairBlocked(saved)))) drain.abort();
     } });
   const pause = (phase: "interrupted" | "failed") => mutate(current => ({ ...current, state: { ...current.state, phase, owner: null } }));
   try {
