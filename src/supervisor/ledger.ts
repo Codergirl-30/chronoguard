@@ -11,7 +11,7 @@ const graph: AgentWorkflow = { id: "chronoguard-supervisor-accounting", name: "R
 interface Ledger { attempts: number; owner: number | null; notBefore: number; uncertain: boolean }
 const empty: Ledger = { attempts: 0, owner: null, notBefore: 0, uncertain: false };
 
-function read(record: WorkflowRunRecord | undefined, job: Job): Ledger {
+export function readRecoveryLedger(record: WorkflowRunRecord | undefined, job: Job): Ledger {
   if (!record) return empty;
   const state = record.metadata?.state as unknown as Ledger;
   const id = ledgerId(job);
@@ -37,7 +37,7 @@ export async function reserve(job: Job): Promise<Claim> {
   try {
     let result: Claim | undefined;
     await store.saveIf(id, previous => {
-      const state = read(previous, job);
+      const state = readRecoveryLedger(previous, job);
       const now = Date.now();
       const delay = state.notBefore - now;
       if (delay > backoffMs(RETRY_LIMIT)) throw new Error("Recovery clock moved backwards.");
@@ -62,7 +62,7 @@ export async function release(job: Job, attempt: number, uncertain = false): Pro
   const store = await openJobStore(id, false);
   try {
     const written = await store.saveIf(id, previous => {
-      const state = read(previous, job);
+      const state = readRecoveryLedger(previous, job);
       if (state.owner !== process.pid || state.attempts !== attempt) throw new Error("Recovery reservation lost.");
       return write(job, { ...state, owner: null, notBefore: Date.now() + backoffMs(attempt), uncertain }, previous);
     });

@@ -36,7 +36,7 @@ function report(state: State) {
     reason: state.reason, planned: state.planned, passed, failed, unsupported, notRun };
 }
 
-function read(id: string, record: WorkflowRunRecord): Snapshot {
+export function readVerificationRecord(id: string, record: WorkflowRunRecord): Snapshot {
   const state = record.metadata?.state as unknown as State;
   const checkpoint = record.run.checkpoints[0] ?? null;
   const completed = checkpoint?.completedNodeIds ?? [];
@@ -65,11 +65,11 @@ function write(id: string, state: State, checkpoint: AgentWorkflowCheckpoint | n
       status: state.phase === "completed" ? "succeeded" : state.phase === "failed" ? "failed" : "waiting",
       startedAt: previous?.startedAt ?? at, endedAt: at, supersteps: (snapshot?.superstep ?? -1) + 1,
       steps: [], checkpoints: snapshot ? [snapshot] : [], output: state.phase === "completed" ? report(state) : null } };
-  read(id, workflowRunRecord(record));
+  readVerificationRecord(id, workflowRunRecord(record));
   return record;
 }
 
-function view(id: string, { state, checkpoint }: Snapshot) {
+export function verificationView(id: string, { state, checkpoint }: Snapshot) {
   return { verificationId: id, manifest: state.manifest,
     status: state.phase === "running" && !ownerAlive(state.owner!) ? "interrupted" as const : state.phase,
     runs: state.runs, checkpoint: checkpoint && { id: checkpoint.id, phase: checkpoint.phase, nextNodes: checkpoint.nextNodeIds },
@@ -81,7 +81,7 @@ export async function inspectVerification(id: string) {
   try {
     const record = await store.get(id);
     if (!record) throw new Error("Unknown verification ID.");
-    return view(id, read(id, record));
+    return verificationView(id, readVerificationRecord(id, record));
   } finally { store.close(); }
 }
 
@@ -113,23 +113,23 @@ async function run(material: Material, plan: Plan, fresh: boolean, { interruptAf
           admitted: false, reason: null, receipts: [] }, null);
       }
       if (!previous) throw new Error("Unknown verification ID.");
-      const { state, checkpoint } = read(id, previous);
+      const { state, checkpoint } = readVerificationRecord(id, previous);
       if (state.phase === "completed" || state.runs >= maxRuns || (state.owner !== null && ownerAlive(state.owner))) throw new Error("Verification job is not resumable.");
       return write(id, { ...state, phase: "running", owner: process.pid, runs: state.runs + 1 }, checkpoint, previous);
     });
     if (!claimed) throw new Error("Verification claim failed.");
-    let saved = read(id, claimed);
+    let saved = readVerificationRecord(id, claimed);
     const attempt = saved.state.runs;
     const save = async (update: (value: Snapshot) => Snapshot, traceId?: string) => {
       const row = await store.saveIf(id, previous => {
         if (!previous) throw new Error("Verification record missing.");
-        const current = read(id, previous);
+        const current = readVerificationRecord(id, previous);
         if (current.state.owner !== process.pid || current.state.runs !== attempt) throw new Error("Verification ownership lost.");
         const next = update(current);
         return write(id, next.state, next.checkpoint, previous, traceId);
       });
       if (!row) throw new Error("Verification checkpoint write failed.");
-      saved = read(id, row);
+      saved = readVerificationRecord(id, row);
     };
     let pending: ((state: State) => State) | undefined;
     const tools = new ToolRegistry({ validateInput: true }).register(tool({ name: "verify_auth", description: "Interpret a restricted authentication expression as data.",
@@ -173,6 +173,6 @@ async function run(material: Material, plan: Plan, fresh: boolean, { interruptAf
       if (saved.state.phase === "running") await pause("failed");
       throw error;
     }
-    return view(id, saved);
+    return verificationView(id, saved);
   } finally { store.close(); }
 }

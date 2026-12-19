@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChronoGuard — The Midnight Bureau</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to investigation</a>
+  <div class="shell">
+    <header class="bureau-header">
+      <a class="brand" href="#headquarters"><img src="/mark.svg" width="34" height="34" alt=""><span><strong>CHRONOGUARD</strong><small>THE MIDNIGHT BUREAU</small></span></a>
+      <a class="workspace-link eyebrow" href="#locker">Evidence Locker ↗</a>
+      <details class="index" id="index">
+        <summary>Index <span aria-hidden="true">＋</span></summary>
+        <nav aria-label="Investigation index">
+        <a href="#headquarters"><b>01</b><span>Bureau Headquarters<small>Investigation overview</small></span></a>
+        <a href="#atlas"><b>02</b><span>Incident Atlas<small>Temporal failure timeline</small></span></a>
+        <a href="#cases"><b>03</b><span>Case Files<small>Defect categories</small></span></a>
+        <a href="#locker"><b>04</b><span>Evidence Locker<small>Reproduction archive</small></span></a>
+        <a href="#lab"><b>05</b><span>Forensic Laboratory<small>Repair &amp; verification</small></span></a>
+        <a href="#watch"><b>06</b><span>Night Watch<small>Checkpoints &amp; recovery</small></span></a>
+        <a href="#dossier"><b>07</b><span>Morning Dossier<small>Printable report</small></span></a>
+        </nav>
+      </details>
+    </header>
+    <main id="main" tabindex="-1">
+      <div id="notice" role="status">Opening the selected investigation…</div>
+      <div id="view"></div>
+      <div id="print" class="print-only"></div>
+    </main>
+  </div>
+</body>
+</html>
