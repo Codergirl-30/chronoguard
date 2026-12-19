@@ -2,6 +2,7 @@ import { AgentWorkflowRunner } from "@future-agi/omega-core";
 import { fingerprint } from "../orchestration/job.js";
 import { openJobStore, ownerAlive, TIMEZONE_VERSION } from "../orchestration/store.js";
 import { proposalId } from "../repair/proposal.js";
+import { qualityForRevision } from "../quality/store.js";
 import type { InvokeTirion, ModelResponse } from "../repair/service.js";
 import { CATEGORIES, sha256, TARGET, type ReadSource } from "../repair/source.js";
 import { FAILURE_KINDS } from "../repair/store.js";
@@ -16,7 +17,7 @@ export interface Controls { signal?: AbortSignal; log?: (event: Event) => void;
   /** Trusted integration probe: after the child returns, before any parent stage commit. */
   afterChild?: (stage: string, id: string) => Promise<void> }
 
-function project(id: string, { state, checkpoint }: Snapshot) {
+async function project(id: string, { state, checkpoint }: Snapshot) {
   const plan = partitions(state.config);
   const coverage = consolidate(state.detections);
   const status = state.phase === "running" && !ownerAlive(state.owner!) ? "interrupted" : state.phase;
@@ -43,7 +44,7 @@ function project(id: string, { state, checkpoint }: Snapshot) {
       accounting: "Reservations are charged before dispatch; an unconfirmed response does not prove that a request ran or did not run." },
     plannedVerification: state.verificationIntent, verification: state.verification, unresolved: repairs.filter(row => row.verificationStatus !== "passed"),
     verificationLimits: "Restricted authentication semantics only; billing and scheduling verification are unsupported. No proposal is applied or executed as host code.",
-    qualityEvidence: { sonarQube: "unavailable" }, recovery: state.recovery, reconciled: state.reconciled,
+    qualityEvidence: { sonarQube: await qualityForRevision(state.config.revision) }, recovery: state.recovery, reconciled: state.reconciled,
     checkpoint: checkpoint && { id: checkpoint.id, phase: checkpoint.phase, next: checkpoint.nextNodeIds } };
 }
 

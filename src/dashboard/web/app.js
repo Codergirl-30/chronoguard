@@ -538,6 +538,27 @@ function recovery() {
     el('ol','watch-list',events.map(([time,event,ref])=>el('li','',p(time,'mono'),el('strong','',event),p(ref,'meta')))),
     p('Only persisted timestamps and the latest retained checkpoint are shown. An event-by-event interruption or resumption log is not retained here.','lede'));
 }
+function repositoryQuality() {
+  const sonar = data.qualityEvidence?.sonarQube;
+  const heading = el('h2','','Repository quality evidence');
+  const scope = p('SonarQube Cloud analyzes repository source only. It did not analyze an unapplied repair proposal; restricted candidate verification is reported separately.','lede');
+  if (sonar?.status !== 'available') {
+    const reason = { stale:'The imported analysis is older than 90 days.', mismatched:'The imported project or revision does not match.',
+      malformed:'The imported evidence failed validation.' }[sonar?.status] ?? 'No SonarQube Cloud evidence was imported for this revision.';
+    return el('section','',heading,scope,p(reason));
+  }
+  const analysis = sonar.evidence;
+  const gate = { OK:'Passed', ERROR:'Failed', WARN:'Warning', NONE:'No gate computed' }[analysis.qualityGate];
+  const metrics = { reliability_rating:'Reliability rating', security_rating:'Security rating', sqale_rating:'Maintainability rating',
+    software_quality_reliability_rating:'Reliability rating (multi-quality)', software_quality_security_rating:'Security rating (multi-quality)',
+    software_quality_maintainability_rating:'Maintainability rating (multi-quality)', coverage:'Coverage', duplicated_lines_density:'Duplicated lines' };
+  const rows = Object.entries(metrics).filter(([key])=>Object.hasOwn(analysis.metrics,key)).map(([key,label])=>[label,
+    key.endsWith('rating') ? `${analysis.metrics[key]} / 5 (1 is best)` : `${analysis.metrics[key]}%`]);
+  return el('section','',heading,scope,p('Manual import · exact revision match · not independently authenticated','eyebrow'),
+    p(`Reported quality gate: ${gate}`),p(`${analysis.organization} / ${analysis.projectKey} · ${analysis.analyzedAt}`,'meta'),
+    p(`Revision ${analysis.revision} · Analysis ${analysis.analysisId}`,'meta'),p(analysis.referenceUrl,'meta'),
+    rows.length ? table(['Reported metric','Value'],rows) : p('No metrics were supplied for this analysis.','lede'));
+}
 function dossier(print = false) {
   const s = data.summary;
   return el('article','paper',p('CHRONOGUARD / THE MIDNIGHT BUREAU / MORNING DOSSIER','eyebrow'),el('h1','','The future leaves clues.'),
@@ -546,7 +567,7 @@ function dossier(print = false) {
     el('section','',el('h2','','Executive summary'),p(s?`${s.totalScenarios} scenarios examined, ${s.passedScenarios} passed, ${s.failedScenarios} mismatched across ${activeCases().length} categories. ${s.executionErrors} execution errors; ${s.unsupportedScenarios} unsupported.`:'No completed detection totals available.'),
       table(['Case','Technical scope','Reproductions'],order.map(key=>[`CASE ${names[key][0]} / ${names[key][1]}`,category(key),rowsFor(key).length]))),
     el('section','',el('h2','','Proposed repairs'),proposals(false)),
-    verificationBlock(),el('section','',el('h2','','Recovery record'),recovery()),
+    verificationBlock(),repositoryQuality(),el('section','',el('h2','','Recovery record'),recovery()),
     el('section','',el('h2','','Unresolved findings and limits'),data.notices.map(message=>p(message)),
       p('This report describes synthetic runs. Unsupported cases are not evidence of defects. No patch was applied or deployed. Restricted semantic verification is not execution in a sandbox or a proof for untested inputs.'),
       p('Reproduced categories without passing linked verification: '+(order.filter(key=>rowsFor(key).length && !(key==='auth' && data.verification?.report?.verdict==='passed')).map(category).join('; ') || 'none in this selection.'))),

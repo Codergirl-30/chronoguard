@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { AgentWorkflowCheckpoint, WorkflowRunRecord } from "@future-agi/omega-core";
 import { reportReference } from "../orchestration/job.js";
+import { qualityForRevision } from "../quality/store.js";
 import { ownerAlive, unpackRecord } from "../orchestration/store.js";
 import { REPO_ROOT } from "../repair/native.js";
 import { CATEGORIES, readRegular, sha256, TARGET } from "../repair/source.js";
@@ -160,5 +161,6 @@ export async function loadDashboard(selection: Selection, read: Reader = snapsho
       executionErrors: summary.executionErrors, unsupportedScenarios: summary.unsupportedScenarios } : null,
     categories: CATEGORIES.map(category => ({ category, count: evidence.filter(item => item.scenario.category === category).length })),
     evidence: evidence.sort((a, b) => a.scenario.simulatedAt.localeCompare(b.scenario.simulatedAt) || a.fingerprint.localeCompare(b.fingerprint)),
+    qualityEvidence: { sonarQube: await qualityForRevision(state.spec.sourceRevision) },
     repair, verification, notices, trail: await Promise.all(trail.map(async entry => ({ ...entry, accounting: await accounting({ kind: entry.kind, id: entry.id }, read) }))) };
 }
