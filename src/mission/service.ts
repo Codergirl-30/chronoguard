@@ -2,8 +2,10 @@ import { workflowRunRecord, type AgentWorkflow, type ModelProvider, type Workflo
 import { fingerprint } from "../orchestration/job.js";
 import { openJobStore } from "../orchestration/store.js";
 import { qualityForRevision } from "../quality/store.js";
-import { agentId, consult, type Role, type TurnReceipt } from "./agents.js";
+import { agentId, consult, turnDiagnostic, type Role, type TurnReceipt } from "./agents.js";
 import { baseline, investigate, probes, rules, verifyRule, type Probe, type Rule } from "./billing.js";
+
+export class MissionHalt extends Error {}
 
 export type Mission = { revision: string; mode: "fixture" | "live" };
 interface Decision { cause: "month-overflow" | "insufficient"; rule: Rule }
@@ -67,8 +69,10 @@ export async function runMission(mission: Mission, provider: () => ModelProvider
       if (prior.reserved || prior[role] || (role === "reviewer" && !prior.investigator)) throw new Error("Mission turn unavailable.");
       return { ...prior, reserved: role, reservations: prior.reservations + 1 };
     });
+    let receivedDecision = false;
     try {
       const { decision, turn: receipt } = await consult(role, input, selected, `${id}-${role}`);
+      receivedDecision = true;
       const proof = { ...receipt, completedAt: new Date().toISOString(), inputFingerprint: fingerprint("mission-agent-input", input) };
       state = await update(prior => {
         if (prior.reserved !== role) throw new Error("Mission reservation changed.");
@@ -76,13 +80,14 @@ export async function runMission(mission: Mission, provider: () => ModelProvider
       });
     } catch {
       // Do not replay a potentially billed turn, or persist untrusted provider output/diagnostics.
-      throw new Error("Mission turn did not commit; its reservation remains charged. No automatic retry.");
+      const detail = receivedDecision ? "decision validation or checkpoint commit failed" : turnDiagnostic(selected);
+      throw new MissionHalt(`${role} did not commit (${detail}); its reservation remains charged. No automatic retry.`);
     }
   }
   try {
     const record = await store.get(id);
     state = record ? read(id, record) : initial;
-    if (state.reserved) throw new Error("Prior mission turn has no committed decision; refusing replay.");
+    if (state.reserved) throw new MissionHalt(`Prior ${state.reserved} turn has no committed decision (${state.reservations} charged); refusing replay.`);
     const first = baseline();
     if (!state.investigator) await turn("investigator", { baseline: first }, (value, prior, proof) => {
       const { probe } = fields(value, ["probe"]);

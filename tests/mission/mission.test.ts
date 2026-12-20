@@ -94,6 +94,20 @@ test("process loss after reviewer reservation preserves the handoff and blocks r
   await assert.rejects(runMission(mission, () => assert.fail("lost turn replayed")), /refusing replay/);
 });
 
+test("provider failure reports only HTTP status and leaves the charged turn held", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response('do not print provider diagnostics', { status: 403 });
+  });
+  const mission = fresh(t);
+  await assert.rejects(runMission(mission, () => liveProvider("fixture-not-a-key")), {
+    message: "investigator did not commit (HTTP 403 received); its reservation remains charged. No automatic retry."
+  });
+  await assert.rejects(runMission(mission, () => assert.fail("charged HTTP turn replayed")), /investigator.*1 charged.*refusing replay/);
+  assert.equal(calls, 1);
+});
+
 test("live SDK payload is constrained before dispatch (HTTP mocked, no network)", async t => {
   let calls = 0;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {

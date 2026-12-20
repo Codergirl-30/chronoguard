@@ -3,6 +3,8 @@ import { ChatCompletionsCompatibleProvider, NoopSandbox, OmegaRuntime, ProviderR
 import { probes, rules } from "./billing.js";
 
 export const LIVE_MODEL = "gpt-4.1-mini";
+const providerDiagnostics = new WeakMap<ModelProvider, () => string>();
+export const turnDiagnostic = (provider: ModelProvider) => providerDiagnostics.get(provider)?.() ?? "model decision or checkpoint failed";
 const endpoint = "https://api.openai.com/v1/chat/completions";
 export type Role = "investigator" | "reviewer";
 const directions: Record<Role, string> = {
@@ -40,7 +42,8 @@ export async function consult(role: Role, input: object, provider: ModelProvider
 export function liveProvider(credential: string): ModelProvider {
   if (!credential || /\s/.test(credential)) throw new Error("Approved pilot credential is not configured.");
   let sent = false;
-  return new ChatCompletionsCompatibleProvider({ id: LIVE_MODEL, model: LIVE_MODEL, baseUrl: "https://api.openai.com/v1",
+  let diagnostic = "HTTP dispatch not reached";
+  const provider = new ChatCompletionsCompatibleProvider({ id: LIVE_MODEL, model: LIVE_MODEL, baseUrl: "https://api.openai.com/v1",
     apiKey: credential, timeoutMs: 25_000, totalTimeoutMs: 25_000, defaultMaxOutputTokens: 192,
     fetch: async (input, init) => {
       if (sent || String(input) !== endpoint || init?.method !== "POST" || typeof init.body !== "string" ||
@@ -50,8 +53,10 @@ export function liveProvider(credential: string): ModelProvider {
         throw new Error("Provider request outside pilot policy.");
       }
       sent = true;
+      diagnostic = "HTTP dispatch attempted; no response received";
       const deadline = AbortSignal.timeout(25_000);
       const response = await fetch(endpoint, { ...init, redirect: "error", signal: init.signal ? AbortSignal.any([deadline, init.signal]) : deadline });
+      diagnostic = `HTTP ${response.status} received`;
       if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error("Provider rejected the pilot turn."); }
       const reader = response.body.getReader();
       const chunks: Buffer[] = [];
@@ -65,7 +70,10 @@ export function liveProvider(credential: string): ModelProvider {
           chunks.push(Buffer.from(next.value));
         }
       } finally { await reader.cancel().catch(() => undefined); }
+      diagnostic = `HTTP ${response.status} body received; SDK or decision validation did not complete`;
       return new Response(Buffer.concat(chunks), { headers: { "content-type": "application/json" } });
     }
   });
+  providerDiagnostics.set(provider, () => diagnostic);
+  return provider;
 }

@@ -1,0 +1,63 @@
+# Operator launcher for the approved two-request pilot. No Tirion process is started.
+[CmdletBinding(DefaultParameterSetName = 'Fixture')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Fixture')][switch]$Fixture,
+    [Parameter(Mandatory, ParameterSetName = 'Live')][switch]$AuthorizeLive
+)
+
+$ErrorActionPreference = 'Stop'
+$keyName = 'CHRONOGUARD_PILOT_OPENAI_KEY'
+$approvedLiveRevision = 'ad1d208d38d814da9b1add2e07b4bfcfa4ab37d0'
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+$git = Get-Command git.exe -CommandType Application | Select-Object -First 1
+$node = Get-Command node.exe -CommandType Application | Select-Object -First 1
+$head = & $git.Source -C $root rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0 -or $head -cnotmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') {
+    throw 'Could not resolve the full checkout revision.'
+}
+if ($AuthorizeLive -and $head -cne $approvedLiveRevision) {
+    throw 'Checkout does not match the approved pilot revision.'
+}
+$changes = & $git.Source --no-optional-locks -C $root status --porcelain --untracked-files=no
+if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Tracked checkout must be clean for the pilot.' }
+
+$start = New-Object System.Diagnostics.ProcessStartInfo
+$start.FileName = $node.Source
+$start.WorkingDirectory = $root
+$start.UseShellExecute = $false
+$mode = if ($AuthorizeLive) { '--authorize-live' } else { '--fixture' }
+$start.Arguments = '--import tsx src/mission/cli.ts --revision {0} --git-exe "{1}" {2}' -f $head, $git.Source, $mode
+$start.EnvironmentVariables.Remove($keyName)
+$start.EnvironmentVariables.Remove('NODE_OPTIONS')
+$start.EnvironmentVariables.Remove('NODE_PATH')
+$start.EnvironmentVariables['TSX_DISABLE_CACHE'] = '1'
+
+$secret = $null
+$pointer = [IntPtr]::Zero
+$child = $null
+try {
+    if ($AuthorizeLive) {
+        try {
+            $secret = Read-Host 'Dedicated OpenAI pilot key' -AsSecureString
+            if ($null -eq $secret -or $secret.Length -eq 0) { throw 'No pilot key entered.' }
+            $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
+            $start.EnvironmentVariables[$keyName] = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+            if ([string]::IsNullOrWhiteSpace($start.EnvironmentVariables[$keyName])) { throw 'No pilot key entered.' }
+            Write-Host 'Pilot credential is present in the child launch environment (value not shown).'
+        } finally {
+            if ($pointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+            if ($null -ne $secret) { $secret.Dispose() }
+        }
+    }
+    try {
+        $child = [System.Diagnostics.Process]::Start($start)
+    } finally {
+        $start.EnvironmentVariables.Remove($keyName)
+    }
+    $child.WaitForExit()
+    $code = $child.ExitCode
+} finally {
+    $start.EnvironmentVariables.Remove($keyName)
+    if ($null -ne $child) { $child.Dispose() }
+}
+exit $code
