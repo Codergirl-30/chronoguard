@@ -3,14 +3,18 @@ import type { ModelProvider } from "@future-agi/omega-core";
 import { validRevision, gitSourceReader } from "../repair/source.js";
 import { liveProvider } from "./agents.js";
 import { MissionHalt, runMission } from "./service.js";
+import { approvedDiagnosticRevision } from "./pilot-admission.js";
 
-const usage = "node --import tsx src/mission/cli.ts --revision FULL_HEAD --git-exe PATH (--fixture | --authorize-live) [--stop-at-handoff]";
+const usage = "node --import tsx src/mission/cli.ts --revision FULL_HEAD --git-exe PATH (--fixture [--stop-at-handoff] | --authorize-live --approved-diagnostic-revision FULL_HEAD)";
 let failure = `Invalid pilot arguments.\n${usage}`;
 try {
   const { values: v } = parseArgs({ options: { revision: { type: "string" }, "git-exe": { type: "string" },
-    fixture: { type: "boolean" }, "authorize-live": { type: "boolean" }, "stop-at-handoff": { type: "boolean" } } });
-  if (!v.revision || !validRevision(v.revision) || !v["git-exe"] || Boolean(v.fixture) === Boolean(v["authorize-live"])) throw new Error(usage);
+    fixture: { type: "boolean" }, "authorize-live": { type: "boolean" }, "approved-diagnostic-revision": { type: "string" }, "stop-at-handoff": { type: "boolean" } } });
+  if (!v.revision || !validRevision(v.revision) || !v["git-exe"] || Boolean(v.fixture) === Boolean(v["authorize-live"]) ||
+      (v.fixture && v["approved-diagnostic-revision"] !== undefined) || (v["authorize-live"] && v["stop-at-handoff"])) throw new Error(usage);
   const revision = v.revision;
+  failure = "Live diagnostic admission refused: a separate, explicitly approved full HEAD revision is required; the historical pilot is held.";
+  if (v["authorize-live"] && !approvedDiagnosticRevision(revision, v["approved-diagnostic-revision"])) throw new Error(failure);
   failure = "Git executable preflight failed: supply the normalized absolute path to an installed native Git executable.";
   const readSource = await gitSourceReader(v["git-exe"]);
   failure = "Git source preflight failed: check the full HEAD revision and the tracked source and index.";

@@ -102,17 +102,20 @@ export async function runMission(mission: Mission, provider: () => ModelProvider
       return { ...prior, reserved: role, reservations: prior.reservations + 1 };
     });
     let receivedDecision = false;
+    let validatedDecision = false;
     try {
       const { decision, turn: receipt } = await consult(role, input, selected, `${id}-${role}`);
       receivedDecision = true;
       const proof = { ...receipt, completedAt: new Date().toISOString(), inputFingerprint: fingerprint("mission-agent-input", input) };
       state = await update(prior => {
         if (prior.reserved !== role) throw new Error("Mission reservation changed.");
-        return { ...commit(decision, prior, proof), reserved: null };
+        const next = commit(decision, prior, proof);
+        validatedDecision = true;
+        return { ...next, reserved: null };
       });
     } catch {
       // Do not replay a potentially billed turn, or persist untrusted provider output/diagnostics.
-      const detail = receivedDecision ? "decision validation or checkpoint commit failed" : turnDiagnostic(selected);
+      const detail = validatedDecision ? "checkpoint commit failed" : receivedDecision ? "decision failed mission validation or reservation check" : turnDiagnostic(selected);
       throw new MissionHalt(`${role} did not commit (${detail}); its reservation remains charged. No automatic retry.`);
     }
   }

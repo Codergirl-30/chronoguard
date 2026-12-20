@@ -9,7 +9,8 @@ import type { ModelProvider } from "@future-agi/omega-core";
 import { fingerprint } from "../../src/orchestration/job.js";
 import { RUNTIME_DIRECTORY } from "../../src/orchestration/store.js";
 import { platformEnvironment, REPO_ROOT, runNative } from "../../src/repair/native.js";
-import { consult, LIVE_MODEL, liveProvider } from "../../src/mission/agents.js";
+import { consult, LIVE_MODEL, liveProvider, turnDiagnostic } from "../../src/mission/agents.js";
+import { approvedDiagnosticRevision, HISTORICAL_PILOT_REVISION } from "../../src/mission/pilot-admission.js";
 import { verifyRule } from "../../src/mission/billing.js";
 import { inspectMission, runMission, type Mission } from "../../src/mission/service.js";
 import { dashboardServer } from "../../src/dashboard/server.js";
@@ -123,7 +124,16 @@ test("process loss after reviewer reservation preserves the handoff and blocks r
   assert.equal(held.correction, null);
 });
 
-test("provider failure reports only HTTP status and leaves the charged turn held", async t => {
+test("diagnostic admission requires a separate exact full revision and refuses the historical hold", () => {
+  const candidate = "a".repeat(40);
+  assert.equal(approvedDiagnosticRevision(candidate, candidate), true);
+  assert.equal(approvedDiagnosticRevision(candidate, undefined), false);
+  assert.equal(approvedDiagnosticRevision(candidate, "b".repeat(40)), false);
+  assert.equal(approvedDiagnosticRevision("aaaaaaaa", "aaaaaaaa"), false);
+  assert.equal(approvedDiagnosticRevision(HISTORICAL_PILOT_REVISION, HISTORICAL_PILOT_REVISION), false);
+});
+
+test("provider failure reports a sanitized category and leaves the charged turn held", async t => {
   let calls = 0;
   t.mock.method(globalThis, "fetch", async () => {
     calls++;
@@ -131,10 +141,42 @@ test("provider failure reports only HTTP status and leaves the charged turn held
   });
   const mission = fresh(t);
   await assert.rejects(runMission(mission, () => liveProvider("fixture-not-a-key")), {
-    message: "investigator did not commit (HTTP 403 received); its reservation remains charged. No automatic retry."
+    message: "investigator did not commit (HTTP 403: permission or access policy rejected); its reservation remains charged. No automatic retry."
   });
   await assert.rejects(runMission(mission, () => assert.fail("charged HTTP turn replayed")), /investigator.*1 charged.*refusing replay/);
   assert.equal(calls, 1);
+});
+
+test("provider diagnostics distinguish stages without echoing untrusted text (HTTP mocked)", async t => {
+  const marker = "private untrusted text";
+  const cases: [() => Response, string][] = [
+    [() => new Response(marker, { status: 401 }), "HTTP 401: authentication rejected"],
+    [() => new Response(marker, { status: 402 }), "HTTP 402: billing or quota rejected"],
+    [() => Response.json({ error: { code: "insufficient_quota", message: marker } }, { status: 429 }), "HTTP 429: billing or quota rejected"],
+    [() => Response.json({ error: { code: "rate_limit_exceeded" } }, { status: 429 }), "HTTP 429: rate limit reached"],
+    [() => new Response(marker, { status: 429 }), "HTTP 429: rate or quota limit; provider reason not confirmed"],
+    [() => new Response(marker, { status: 404 }), "HTTP 404: model or endpoint unavailable; check model access"],
+    [() => new Response(marker, { status: 503 }), "HTTP 503: provider or gateway failure"],
+    [() => new Response(marker), "HTTP 200: provider response was not valid UTF-8 JSON"],
+    [() => new Response(Uint8Array.of(0xc3, 0x28)), "HTTP 200: provider response was not valid UTF-8 JSON"],
+    [() => new Response("a".repeat(32769)), "HTTP 200: response body missing, unreadable, or oversized"],
+    [() => Response.json({ error: { message: marker } }), "HTTP 200: provider or SDK returned an invalid completion envelope"],
+    [() => Response.json({ choices: [{ message: { content: marker }, finish_reason: "stop" }] }), "decision parsing: model content was not valid JSON"],
+    [() => { throw new TypeError(marker, { cause: { code: "ENOTFOUND" } }); }, "transport: DNS lookup failed"],
+    [() => { throw new TypeError(marker, { cause: { code: "CERT_HAS_EXPIRED" } }); }, "transport: TLS certificate validation failed"],
+    [() => { throw new TypeError(marker, { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } }); }, "transport: timed out or cancelled"],
+    [() => { throw new Error(marker); }, "transport: no HTTP response (connection, TLS, or redirect rejection)"],
+  ];
+  let testResponse = cases[0][0];
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => { calls++; return testResponse(); });
+  for (const [reply, diagnostic] of cases) {
+    testResponse = reply;
+    const adapter = liveProvider("fixture-not-a-key");
+    await assert.rejects(consult("investigator", { sample: 1 }, adapter, "fixture"));
+    assert.equal(turnDiagnostic(adapter), diagnostic);
+  }
+  assert.equal(calls, cases.length);
 });
 
 test("live SDK payload is constrained before dispatch (HTTP mocked, no network)", async t => {
@@ -153,4 +195,21 @@ test("live SDK payload is constrained before dispatch (HTTP mocked, no network)"
   assert.deepEqual((await consult("investigator", { sample: 1 }, adapter, "fixture")).decision, { probe: "year-rollover" });
   await assert.rejects(consult("investigator", { sample: 2 }, adapter, "fixture-again"));
   assert.equal(calls, 1);
+});
+
+test("the investigator doubles as the provider probe before the reviewer; only two requests (HTTP mocked)", async t => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const body = String(init.body);
+    assert.ok(Buffer.byteLength(body) <= 8192);
+    const review = body.includes("2100-02-28");
+    calls.push(review ? "reviewer" : "investigator");
+    assert.equal(JSON.parse(body).max_tokens, 192);
+    const content = review ? '{"cause":"month-overflow","rule":"clamp-target-month"}' : '{"probe":"non-leap-century"}';
+    return Response.json({ id: "mock", model: LIVE_MODEL, choices: [{ message: { content }, finish_reason: "stop" }] });
+  });
+  const result = await runMission(fresh(t), () => liveProvider("fixture-not-a-key"));
+  assert.deepEqual(calls, ["investigator", "reviewer"]);
+  assert.equal(result.reservations, 2);
+  assert.equal(result.correction?.verdict, "verified");
 });

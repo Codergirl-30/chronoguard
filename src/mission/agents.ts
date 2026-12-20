@@ -1,10 +1,14 @@
 import { ChatCompletionsCompatibleProvider, NoopSandbox, OmegaRuntime, ProviderRegistry, ToolRegistry,
   type AgentSpec, type ModelProvider } from "@future-agi/omega-core";
 import { probes, rules } from "./billing.js";
+import { httpDiagnostic, transportDiagnostic } from "./provider-diagnostics.js";
 
 export const LIVE_MODEL = "gpt-4.1-mini";
-const providerDiagnostics = new WeakMap<ModelProvider, () => string>();
-export const turnDiagnostic = (provider: ModelProvider) => providerDiagnostics.get(provider)?.() ?? "model decision or checkpoint failed";
+const providerDiagnostics = new WeakMap<ModelProvider, string>();
+export const turnDiagnostic = (provider: ModelProvider) => providerDiagnostics.get(provider) ?? "model decision or checkpoint failed";
+function stage(provider: ModelProvider, message: string) {
+  if (providerDiagnostics.has(provider)) providerDiagnostics.set(provider, message);
+}
 const endpoint = "https://api.openai.com/v1/chat/completions";
 export type Role = "investigator" | "reviewer";
 const directions: Record<Role, string> = {
@@ -21,6 +25,7 @@ export async function consult(role: Role, input: object, provider: ModelProvider
     async generate(request) {
       if (++calls !== 1 || request.tools?.length) throw new Error("Model turn exceeded its tool-free budget.");
       const result = await provider.generate({ ...request, maxOutputTokens: 192 });
+      stage(provider, "response contract: Omega did not accept a bounded completion");
       if (result.toolCalls?.length || result.handoff || result.decline || result.truncation || typeof result.content !== "string" ||
           Buffer.byteLength(result.content) > 1024) throw new Error("Model did not return a bounded decision.");
       return { content: result.content, usage: result.usage };
@@ -35,29 +40,38 @@ export async function consult(role: Role, input: object, provider: ModelProvider
   const count = (value: number | undefined) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const turn: TurnReceipt = { runId: result.id, traceId: result.traceId, activeMs: Math.round(performance.now() - start),
     inputTokens: count(result.usage?.inputTokens), outputTokens: count(result.usage?.outputTokens) };
-  return { decision: JSON.parse(result.content) as unknown, turn };
+  stage(provider, "decision parsing: model content was not valid JSON");
+  const decision = JSON.parse(result.content) as unknown;
+  return { decision, turn };
 }
 
 /** One SDK HTTP request per role; never follow redirects, send tools, or accept endpoint overrides. */
 export function liveProvider(credential: string): ModelProvider {
   if (!credential || /\s/.test(credential)) throw new Error("Approved pilot credential is not configured.");
   let sent = false;
-  let diagnostic = "HTTP dispatch not reached";
-  const provider = new ChatCompletionsCompatibleProvider({ id: LIVE_MODEL, model: LIVE_MODEL, baseUrl: "https://api.openai.com/v1",
+  const provider: ModelProvider = new ChatCompletionsCompatibleProvider({ id: LIVE_MODEL, model: LIVE_MODEL, baseUrl: "https://api.openai.com/v1",
     apiKey: credential, timeoutMs: 25_000, totalTimeoutMs: 25_000, defaultMaxOutputTokens: 192,
     fetch: async (input, init) => {
-      if (sent || String(input) !== endpoint || init?.method !== "POST" || typeof init.body !== "string" ||
+      if (sent) throw new Error("Provider request already attempted.");
+      stage(provider, "request policy: outbound request rejected before dispatch");
+      if (String(input) !== endpoint || init?.method !== "POST" || typeof init.body !== "string" ||
           Buffer.byteLength(init.body) > 8192) throw new Error("Provider request outside pilot policy.");
       const payload = JSON.parse(init.body);
       if (payload.model !== LIVE_MODEL || payload.max_tokens !== 192 || payload.tools?.length || payload.stream === true) {
         throw new Error("Provider request outside pilot policy.");
       }
       sent = true;
-      diagnostic = "HTTP dispatch attempted; no response received";
+      stage(provider, "transport: HTTP dispatch attempted; no response received");
       const deadline = AbortSignal.timeout(25_000);
-      const response = await fetch(endpoint, { ...init, redirect: "error", signal: init.signal ? AbortSignal.any([deadline, init.signal]) : deadline });
-      diagnostic = `HTTP ${response.status} received`;
-      if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error("Provider rejected the pilot turn."); }
+      const signal = init.signal ? AbortSignal.any([deadline, init.signal]) : deadline;
+      let response: Response;
+      try { response = await fetch(endpoint, { ...init, redirect: "error", signal }); }
+      catch (error) {
+        stage(provider, transportDiagnostic(error, signal));
+        throw new Error("Provider transport failed.");
+      }
+      stage(provider, response.ok ? `HTTP ${response.status}: response body missing, unreadable, or oversized` : httpDiagnostic(response.status));
+      if (!response.body) throw new Error("Provider response did not contain a body.");
       const reader = response.body.getReader();
       const chunks: Buffer[] = [];
       let bytes = 0;
@@ -70,10 +84,24 @@ export function liveProvider(credential: string): ModelProvider {
           chunks.push(Buffer.from(next.value));
         }
       } finally { await reader.cancel().catch(() => undefined); }
-      diagnostic = `HTTP ${response.status} body received; SDK or decision validation did not complete`;
-      return new Response(Buffer.concat(chunks), { headers: { "content-type": "application/json" } });
+      const body = Buffer.concat(chunks);
+      if (!response.ok) {
+        stage(provider, httpDiagnostic(response.status, body));
+        throw new Error("Provider rejected the pilot turn.");
+      }
+      let envelope: { choices?: unknown } | null;
+      try { envelope = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)); }
+      catch {
+        stage(provider, `HTTP ${response.status}: provider response was not valid UTF-8 JSON`);
+        throw new Error("Provider response was not valid JSON.");
+      }
+      stage(provider, `HTTP ${response.status}: provider or SDK returned an invalid completion envelope`);
+      if (!Array.isArray(envelope?.choices) || typeof envelope.choices[0]?.message?.content !== "string") {
+        throw new Error("Provider completion envelope is invalid.");
+      }
+      return new Response(body, { headers: { "content-type": "application/json" } });
     }
   });
-  providerDiagnostics.set(provider, () => diagnostic);
+  providerDiagnostics.set(provider, "SDK preflight: HTTP dispatch not reached");
   return provider;
 }
