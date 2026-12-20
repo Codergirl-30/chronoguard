@@ -75,8 +75,11 @@ function render(report) {
   quality.append(el("p", report.sonar.status === "available" ?
     `SonarQube Cloud: ${report.sonar.evidence.qualityGate}. Operator-imported repository evidence; not independently authenticated.` :
     `SonarQube Cloud: ${report.sonar.status}. No passing gate established for this revision.`));
-  evidence.replaceChildren(el("p", fixture ? "Fixture · Omega runtime, scripted decisions" : "Live pilot ledger · read only", "eyebrow"),
-    el("p", held ? `Held at ${report.reserved}. The local reservation does not establish HTTP dispatch or provider billing. No replay.` :
+  const local = report.mode === "local";
+  const source = fixture ? "Fixture · Omega runtime, scripted decisions" : local ? "Local model · Omega runtime via Ollama" : "Live pilot ledger · read only";
+  const heldDetail = local ? "Local-only turn held. No replay." : "The local reservation does not establish HTTP dispatch or provider billing. No replay.";
+  evidence.replaceChildren(el("p", source, "eyebrow"),
+    el("p", held ? `Held at ${report.reserved}. ${heldDetail}` :
       report.status === "at-handoff" ? "At handoff · investigator committed; review pending." : `Review committed · correction ${verdict.toLowerCase()}.`, "stamp"),
     el("p", `Revision ${report.revision} · ${report.reservations} local turn reservation(s)`, "meta"),
     el("p", "Receipts come from the saved checkpoint. This build recomputes the observations and oracle verdict without invoking agents. No source changes were applied.", "lede"),

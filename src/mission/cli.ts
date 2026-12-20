@@ -4,16 +4,18 @@ import { validRevision, gitSourceReader } from "../repair/source.js";
 import { liveProvider } from "./agents.js";
 import { MissionHalt, runMission } from "./service.js";
 import { approvedDiagnosticRevision } from "./pilot-admission.js";
+import { ollamaProvider } from "./ollama.js";
 
-const usage = "node --import tsx src/mission/cli.ts --revision FULL_HEAD --git-exe PATH (--fixture [--stop-at-handoff] | --authorize-live --approved-diagnostic-revision FULL_HEAD)";
+const usage = "node --import tsx src/mission/cli.ts --revision FULL_HEAD --git-exe PATH (--fixture | --local-ollama | --authorize-live --approved-diagnostic-revision FULL_HEAD) [--stop-at-handoff for fixture or local]";
 let failure = `Invalid pilot arguments.\n${usage}`;
 try {
   const { values: v } = parseArgs({ options: { revision: { type: "string" }, "git-exe": { type: "string" },
-    fixture: { type: "boolean" }, "authorize-live": { type: "boolean" }, "approved-diagnostic-revision": { type: "string" }, "stop-at-handoff": { type: "boolean" } } });
-  if (!v.revision || !validRevision(v.revision) || !v["git-exe"] || Boolean(v.fixture) === Boolean(v["authorize-live"]) ||
-      (v.fixture && v["approved-diagnostic-revision"] !== undefined) || (v["authorize-live"] && v["stop-at-handoff"])) throw new Error(usage);
+    fixture: { type: "boolean" }, "local-ollama": { type: "boolean" }, "authorize-live": { type: "boolean" },
+    "approved-diagnostic-revision": { type: "string" }, "stop-at-handoff": { type: "boolean" } } });
+  if (!v.revision || !validRevision(v.revision) || !v["git-exe"] || [v.fixture, v["local-ollama"], v["authorize-live"]].filter(Boolean).length !== 1 ||
+      (!v["authorize-live"] && v["approved-diagnostic-revision"] !== undefined) || (v["authorize-live"] && v["stop-at-handoff"])) throw new Error(usage);
   const revision = v.revision;
-  failure = "Live diagnostic admission refused: a separate, explicitly approved full HEAD revision is required; the historical pilot is held.";
+  failure = "Live diagnostic admission refused: a separate, explicitly approved full HEAD revision is required; the previous pilots are held.";
   if (v["authorize-live"] && !approvedDiagnosticRevision(revision, v["approved-diagnostic-revision"])) throw new Error(failure);
   failure = "Git executable preflight failed: supply the normalized absolute path to an installed native Git executable.";
   const readSource = await gitSourceReader(v["git-exe"]);
@@ -27,8 +29,8 @@ try {
     return { content: request.messages.some(message => typeof message.content === "string" && message.content.includes('"followUp"')) ?
       '{"cause":"month-overflow","rule":"clamp-target-month"}' : '{"probe":"non-leap-century"}' };
   } });
-  const report = await runMission({ revision, mode: v.fixture ? "fixture" : "live" },
-    v.fixture ? fixture : () => liveProvider(key!), v["stop-at-handoff"]);
+  const mode = v.fixture ? "fixture" : v["local-ollama"] ? "local" : "live";
+  const report = await runMission({ revision, mode }, mode === "fixture" ? fixture : mode === "local" ? ollamaProvider : () => liveProvider(key!), v["stop-at-handoff"]);
   console.log(JSON.stringify(report, null, 2));
   if (report.status === "reviewed" && report.correction?.verdict !== "verified") process.exitCode = 2;
 } catch (error) {

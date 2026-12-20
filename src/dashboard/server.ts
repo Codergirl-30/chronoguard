@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import type { AddressInfo } from "node:net";
 import { loadDashboard, type Selection } from "./evidence.js";
 import { idPattern, snapshot, Unavailable } from "./snapshot.js";
-import { inspectMission, type Mission } from "../mission/service.js";
+import { inspectMission, isMissionMode, type Mission } from "../mission/service.js";
 import { validRevision } from "../repair/source.js";
 
 const assets = {
@@ -59,13 +59,13 @@ export function dashboardServer(port: number, selection: Selection | Mission, lo
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values } = parseArgs({ options: { detection: { type: "string" }, repair: { type: "string" }, verification: { type: "string" }, watch: { type: "string" }, "calendar-revision": { type: "string" }, "calendar-mode": { type: "string" }, port: { type: "string", default: "4780" }, help: { type: "boolean" } } });
-    if (values.help) console.log("node --import tsx src/dashboard/server.ts (--detection ID [--repair ID] [--verification ID] [--watch ID] | --calendar-revision FULL_SHA --calendar-mode fixture|live) [--port 4780]");
+    if (values.help) console.log("node --import tsx src/dashboard/server.ts (--detection ID [--repair ID] [--verification ID] [--watch ID] | --calendar-revision FULL_SHA --calendar-mode fixture|live|local) [--port 4780]");
     else {
       const { detection, repair, verification, watch, "calendar-revision": revision, "calendar-mode": mode } = values;
       const jobIds = [detection, repair, verification, watch];
       let selection: Selection | Mission;
       if (revision !== undefined || mode !== undefined) {
-        if (!revision || !validRevision(revision) || (mode !== "fixture" && mode !== "live") || jobIds.some(id => id !== undefined)) throw new Error();
+        if (!revision || !validRevision(revision) || !isMissionMode(mode) || jobIds.some(id => id !== undefined)) throw new Error();
         selection = { revision, mode };
       } else {
         if (!detection || jobIds.some(id => id !== undefined && !idPattern.test(id))) throw new Error();

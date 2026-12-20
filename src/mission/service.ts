@@ -4,10 +4,13 @@ import { openJobStore } from "../orchestration/store.js";
 import { qualityForRevision } from "../quality/store.js";
 import { agentId, consult, turnDiagnostic, type Role, type TurnReceipt } from "./agents.js";
 import { baseline, investigate, probes, rules, verifyRule, type Probe, type Rule } from "./billing.js";
+import { localDiagnostic } from "./ollama.js";
 
 export class MissionHalt extends Error {}
 
-export type Mission = { revision: string; mode: "fixture" | "live" };
+export const missionModes = ["fixture", "live", "local"] as const;
+export type Mission = { revision: string; mode: typeof missionModes[number] };
+export const isMissionMode = (value: unknown): value is Mission["mode"] => missionModes.some(mode => mode === value);
 interface Decision { cause: "month-overflow" | "insufficient"; rule: Rule }
 interface State {
   reserved: Role | null;
@@ -22,7 +25,7 @@ type CommittedTurn = TurnReceipt & { completedAt: string; inputFingerprint: stri
 const graph: AgentWorkflow = { id: "chronoguard-calendar-mission-v1", name: "Calendar investigation handoff ledger",
   nodes: [{ id: "receipt", kind: "output" }], edges: [], entryNodeIds: ["receipt"], outputNodeId: "receipt" };
 export function missionKey(mission: Mission) {
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mission.revision) || !["fixture", "live"].includes(mission.mode)) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mission.revision) || !isMissionMode(mission.mode)) {
     throw new Error("Invalid mission identity.");
   }
   return fingerprint(graph.id, mission);
@@ -115,14 +118,15 @@ export async function runMission(mission: Mission, provider: () => ModelProvider
       });
     } catch {
       // Do not replay a potentially billed turn, or persist untrusted provider output/diagnostics.
-      const detail = validatedDecision ? "checkpoint commit failed" : receivedDecision ? "decision failed mission validation or reservation check" : turnDiagnostic(selected);
-      throw new MissionHalt(`${role} did not commit (${detail}); its reservation remains charged. No automatic retry.`);
+      const detail = validatedDecision ? "checkpoint commit failed" : receivedDecision ? "decision failed mission validation or reservation check" : localDiagnostic(selected) ?? turnDiagnostic(selected);
+      const hold = mission.mode === "local" ? "its local-only turn remains held" : "its reservation remains charged";
+      throw new MissionHalt(`${role} did not commit (${detail}); ${hold}. No automatic retry.`);
     }
   }
   try {
     const record = await store.get(id);
     state = record ? read(id, record) : initial;
-    if (state.reserved) throw new MissionHalt(`Prior ${state.reserved} turn has no committed decision (${state.reservations} charged); refusing replay.`);
+    if (state.reserved) throw new MissionHalt(`Prior ${state.reserved} turn has no committed decision (${state.reservations} ${mission.mode === "local" ? "local-only" : "charged"}); refusing replay.`);
     const first = baseline();
     if (!state.investigator) await turn("investigator", { baseline: first }, (value, prior, proof) => {
       const { probe } = fields(value, ["probe"]);

@@ -10,14 +10,15 @@ import { fingerprint } from "../../src/orchestration/job.js";
 import { RUNTIME_DIRECTORY } from "../../src/orchestration/store.js";
 import { platformEnvironment, REPO_ROOT, runNative } from "../../src/repair/native.js";
 import { consult, LIVE_MODEL, liveProvider, turnDiagnostic } from "../../src/mission/agents.js";
-import { approvedDiagnosticRevision, HISTORICAL_PILOT_REVISION } from "../../src/mission/pilot-admission.js";
+import { approvedDiagnosticRevision, HISTORICAL_PILOT_REVISION, RATE_LIMITED_PILOT_REVISION } from "../../src/mission/pilot-admission.js";
+import { LOCAL_MODEL, ollamaProvider } from "../../src/mission/ollama.js";
 import { verifyRule } from "../../src/mission/billing.js";
-import { inspectMission, runMission, type Mission } from "../../src/mission/service.js";
+import { inspectMission, missionKey, runMission, type Mission } from "../../src/mission/service.js";
 import { dashboardServer } from "../../src/dashboard/server.js";
 import { snapshot } from "../../src/dashboard/snapshot.js";
 
-function fresh(t: TestContext): Mission {
-  const mission = { revision: createHash("sha1").update(crypto.randomUUID()).digest("hex"), mode: "fixture" } as const;
+function fresh(t: TestContext, mode: Mission["mode"] = "fixture"): Mission {
+  const mission = { revision: createHash("sha1").update(crypto.randomUUID()).digest("hex"), mode } as const;
   const id = fingerprint("chronoguard-calendar-mission-v1", mission);
   t.after(async () => {
     for (const suffix of ["", "-wal", "-shm", "-journal"]) await rm(join(RUNTIME_DIRECTORY, `${id}.sqlite${suffix}`), { force: true });
@@ -131,6 +132,49 @@ test("diagnostic admission requires a separate exact full revision and refuses t
   assert.equal(approvedDiagnosticRevision(candidate, "b".repeat(40)), false);
   assert.equal(approvedDiagnosticRevision("aaaaaaaa", "aaaaaaaa"), false);
   assert.equal(approvedDiagnosticRevision(HISTORICAL_PILOT_REVISION, HISTORICAL_PILOT_REVISION), false);
+  assert.equal(approvedDiagnosticRevision(RATE_LIMITED_PILOT_REVISION, RATE_LIMITED_PILOT_REVISION), false);
+});
+
+test("local Ollama mode preserves ledger identities and hands off without touching a hosted provider (mocked)", async t => {
+  const mission = fresh(t, "local");
+  for (const revision of [mission.revision, HISTORICAL_PILOT_REVISION, RATE_LIMITED_PILOT_REVISION]) {
+    assert.notEqual(missionKey({ revision, mode: "live" }), missionKey({ revision, mode: "local" }));
+  }
+  const calls: string[] = [];
+  const make = () => ollamaProvider(async body => {
+    const request = JSON.parse(body);
+    assert.equal(request.model, LOCAL_MODEL);
+    assert.equal(request.stream, false);
+    assert.equal(request.format, "json");
+    assert.equal(request.options.num_predict, 192);
+    assert.ok(!("tools" in request));
+    const review = body.includes("2100-02-28");
+    calls.push(review ? "reviewer" : "investigator");
+    const content = review ? '{"cause":"month-overflow","rule":"clamp-target-month"}' : '{"probe":"non-leap-century"}';
+    return Buffer.from(JSON.stringify({ model: LOCAL_MODEL, done: true, done_reason: "stop", eval_count: 12, message: { role: "assistant", content } }));
+  });
+  const handoff = await runMission(mission, make, true);
+  const result = await runMission(mission, make);
+  assert.equal(result.mode, "local");
+  assert.deepEqual(calls, ["investigator", "reviewer"]);
+  assert.equal(result.investigator.runId, handoff.investigator.runId);
+  assert.equal(result.correction?.verdict, "verified");
+});
+
+test("invalid local Ollama responses hold the turn without falling back or replaying", async t => {
+  const message = { role: "assistant", content: '{"probe":"year-rollover"}' };
+  for (const override of [{ done_reason: "length" }, { eval_count: 193 }, { eval_count: undefined },
+    { model: "unexpected-model" }, { message: { ...message, tool_calls: [{}] } }]) {
+    const mission = fresh(t, "local");
+    let calls = 0;
+    const provider = () => ollamaProvider(async () => {
+      calls++;
+      return Buffer.from(JSON.stringify({ model: LOCAL_MODEL, done: true, done_reason: "stop", eval_count: 10, message, ...override }));
+    });
+    await assert.rejects(runMission(mission, provider), /local response was invalid.*local-only turn remains held/);
+    await assert.rejects(runMission(mission, provider), /prior investigator.*local-only.*refusing replay/i);
+    assert.equal(calls, 1);
+  }
 });
 
 test("provider failure reports a sanitized category and leaves the charged turn held", async t => {
