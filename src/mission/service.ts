@@ -21,7 +21,7 @@ type CommittedTurn = TurnReceipt & { completedAt: string; inputFingerprint: stri
 // Omega provides the agent runtime. This single-record application checkpoint is the handoff barrier.
 const graph: AgentWorkflow = { id: "chronoguard-calendar-mission-v1", name: "Calendar investigation handoff ledger",
   nodes: [{ id: "receipt", kind: "output" }], edges: [], entryNodeIds: ["receipt"], outputNodeId: "receipt" };
-function missionKey(mission: Mission) {
+export function missionKey(mission: Mission) {
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mission.revision) || !["fixture", "live"].includes(mission.mode)) {
     throw new Error("Invalid mission identity.");
   }
@@ -44,6 +44,38 @@ function fields(value: unknown, keys: readonly string[]): Record<string, unknown
   if (typeof value !== "object" || !value || Array.isArray(value) || Object.keys(value).length !== keys.length ||
       !keys.every(key => Object.hasOwn(value, key))) throw new Error("Invalid agent decision shape.");
   return value as Record<string, unknown>;
+}
+
+function receipt(role: Role, turn: CommittedTurn) {
+  const { runId, traceId, activeMs, inputTokens, outputTokens, completedAt, inputFingerprint } = turn;
+  return { agent: agentId(role), runId, traceId, activeMs, inputTokens, outputTokens, completedAt, inputFingerprint };
+}
+
+async function report(mission: Mission, id: string, state: State) {
+  const { investigator, reviewer, reserved, reservations } = state;
+  if (investigator && !probes.includes(investigator.probe) ||
+      reviewer && (!rules.includes(reviewer.rule) || !["month-overflow", "insufficient"].includes(reviewer.cause))) {
+    throw new Error("Invalid committed mission decision.");
+  }
+  const first = baseline();
+  const followUp = investigator ? investigate(investigator.probe) : [];
+  const mismatches = [...first, ...followUp].filter(row => row.actual !== row.expected);
+  const supported = reviewer?.cause === "month-overflow" && mismatches.length > 0 &&
+    mismatches.every(row => row.actual.slice(0, 7) > row.expected.slice(0, 7) && row.actual.slice(10) === row.expected.slice(10));
+  return { id, revision: mission.revision, mode: mission.mode, status: reserved ? "held" : reviewer ? "reviewed" : "at-handoff",
+    reservations, reserved, investigator: investigator && { ...receipt("investigator", investigator), probe: investigator.probe },
+    baseline: first, followUp, reviewer: reviewer && { ...receipt("reviewer", reviewer), cause: reviewer.cause, rule: reviewer.rule },
+    rootCause: supported ? { hypothesis: "month-overflow", evidence: mismatches.map(row => row.id), note: "Month normalization crossed the expected UTC month without changing UTC time." } : null,
+    correction: supported && reviewer && investigator ? verifyRule(reviewer.rule, investigator.probe) : null,
+    sonar: await qualityForRevision(mission.revision), tirion: "not-invoked", applied: false } as const;
+}
+
+/** Project a closed ledger without opening the writable store or invoking Omega. */
+export async function inspectMission(mission: Mission, load: (id: string) => Promise<WorkflowRunRecord>) {
+  const id = missionKey(mission);
+  const state = read(id, await load(id));
+  if (!state.reservations) throw new Error("No recorded mission turns.");
+  return report(mission, id, state);
 }
 
 export async function runMission(mission: Mission, provider: () => ModelProvider, stopAfterHandoff = false) {
@@ -101,15 +133,8 @@ export async function runMission(mission: Mission, provider: () => ModelProvider
       if ((cause !== "month-overflow" && cause !== "insufficient") || !rules.includes(rule as Rule)) throw new Error("Unknown review decision.");
       return { ...prior, reviewer: { cause, rule: rule as Rule, ...proof } };
     });
-    const reviewer = state.reviewer;
-    const mismatches = [...first, ...followUp].filter(row => row.actual !== row.expected);
-    const supported = reviewer?.cause === "month-overflow" && mismatches.length > 0 &&
-      mismatches.every(row => row.actual.slice(0, 7) > row.expected.slice(0, 7) && row.actual.slice(10) === row.expected.slice(10));
-    return { id, revision: mission.revision, mode: mission.mode, status: reviewer ? "reviewed" : "at-handoff",
-      reservations: state.reservations, investigator: { agent: agentId("investigator"), ...investigator }, baseline: first, followUp,
-      reviewer: reviewer && { agent: agentId("reviewer"), ...reviewer },
-      rootCause: supported ? { hypothesis: "month-overflow", evidence: mismatches.map(row => row.id), note: "Month normalization crossed the expected UTC month without changing UTC time." } : null,
-      correction: supported && reviewer ? verifyRule(reviewer.rule, investigator.probe) : null,
-      sonar: await qualityForRevision(mission.revision), tirion: "not-invoked", applied: false };
+    const result = await report(mission, id, state);
+    if (!result.investigator) throw new Error("Missing committed investigator.");
+    return { ...result, investigator: result.investigator };
   } finally { store.close(); }
 }

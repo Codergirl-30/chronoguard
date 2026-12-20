@@ -2,7 +2,8 @@
 [CmdletBinding(DefaultParameterSetName = 'Fixture')]
 param(
     [Parameter(Mandatory, ParameterSetName = 'Fixture')][switch]$Fixture,
-    [Parameter(Mandatory, ParameterSetName = 'Live')][switch]$AuthorizeLive
+    [Parameter(Mandatory, ParameterSetName = 'Live')][switch]$AuthorizeLive,
+    [Parameter(ParameterSetName = 'Fixture')][switch]$StopAtHandoff
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,7 @@ $start.WorkingDirectory = $root
 $start.UseShellExecute = $false
 $mode = if ($AuthorizeLive) { '--authorize-live' } else { '--fixture' }
 $start.Arguments = '--import tsx src/mission/cli.ts --revision {0} --git-exe "{1}" {2}' -f $head, $git.Source, $mode
+if ($StopAtHandoff) { $start.Arguments += ' --stop-at-handoff' }
 $start.EnvironmentVariables.Remove($keyName)
 $start.EnvironmentVariables.Remove('NODE_OPTIONS')
 $start.EnvironmentVariables.Remove('NODE_PATH')
