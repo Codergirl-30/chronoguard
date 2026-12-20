@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import type { ModelProvider } from "@future-agi/omega-core";
 import { fingerprint } from "../../src/orchestration/job.js";
 import { RUNTIME_DIRECTORY } from "../../src/orchestration/store.js";
+import { platformEnvironment, REPO_ROOT, runNative } from "../../src/repair/native.js";
 import { consult, LIVE_MODEL, liveProvider } from "../../src/mission/agents.js";
 import { verifyRule } from "../../src/mission/billing.js";
 import { runMission, type Mission } from "../../src/mission/service.js";
@@ -81,6 +82,16 @@ test("concurrent attempts cannot consume the same reserved role", async t => {
     await assert.rejects(runMission(mission, () => assert.fail("second provider opened")), /refusing replay/);
   } finally { release(); }
   assert.equal((await first).reservations, 1);
+});
+
+test("process loss after reviewer reservation preserves the handoff and blocks replay", async t => {
+  const mission = fresh(t);
+  const launch = (action: string) => runNative(process.execPath,
+    ["--import", "tsx", "tests/mission/process-loss.fixture.ts", mission.revision, action],
+    { cwd: REPO_ROOT, env: { ...platformEnvironment(), TSX_DISABLE_CACHE: "1" }, timeoutMs: 60_000, maxBytes: 8192 });
+  assert.equal((await launch("handoff")).code, 0);
+  assert.equal((await launch("lose-reviewer")).code, 29);
+  await assert.rejects(runMission(mission, () => assert.fail("lost turn replayed")), /refusing replay/);
 });
 
 test("live SDK payload is constrained before dispatch (HTTP mocked, no network)", async t => {
