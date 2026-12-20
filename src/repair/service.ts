@@ -5,18 +5,24 @@ import { openJobStore, ownerAlive } from "../orchestration/store.js";
 import { CONTRACTS, type FailureGroup } from "../temporal/evidence.js";
 import type { Category } from "../temporal/scenario.js";
 import { buildPrompt, proposalId, validateProposal } from "./proposal.js";
+import { bindLiveRepair, invokeAdmitted, isWatchOwnedRepair, type LiveOwner, type LiveTicket } from "./live-admission.js";
 import { isCategory, sha256, TARGET, validRevision, type ReadSource } from "./source.js";
 import { hexId, MAX_RUNS, readRecord, repairId, startState, summary, writeRecord,
   type Attempt, type DetectionBinding, type FailureKind, type RepairState, type StoredRepair } from "./store.js";
 import { repairGraph, repairRuntime } from "./workflow.js";
 
-export type ModelResponse = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: FailureKind };
-export interface InvocationBinding { readonly category: Category; readonly sourceHash: string; readonly proposalId: string; readonly slot: number }
+export type ModelResponse = ({ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: FailureKind }) & {
+  readonly termination?: "confirmed" | "uncertain";
+};
+export interface InvocationBinding { readonly category: Category; readonly sourceHash: string; readonly proposalId: string; readonly slot: number;
+  readonly ticket?: LiveTicket; readonly signal?: AbortSignal }
 export type InvokeTirion = (prompt: string, binding?: InvocationBinding) => Promise<ModelResponse>;
 export interface DetectionInput { readonly revision: string; readonly evidenceHash: string; readonly groups: readonly FailureGroup[] }
 export interface RepairDependencies {
   readonly readSource: ReadSource;
   readonly invoke: InvokeTirion;
+  readonly live?: LiveOwner;
+  readonly signal?: AbortSignal;
   readonly loadDetection?: (id: string) => Promise<DetectionInput>;
 }
 export interface RepairControls { readonly interruptAfter?: number; readonly offline?: boolean }
@@ -31,7 +37,7 @@ export function offlineRepairBlocked({ state, checkpoint }: StoredRepair): boole
     const attempts = state.attempts[category];
     const prior = attempts.at(-1);
     return !attempts[Number(slot) - 1] && prior?.status !== "pending-verification" &&
-      !(prior?.status === "rejected" && ["unsafe-result", "source-changed", "budget-exhausted"].includes(prior.reason));
+      !(prior?.status === "rejected" && ["unsafe-result", "source-changed", "budget-exhausted", "termination-unconfirmed"].includes(prior.reason));
   }) ?? false;
 }
 
@@ -82,6 +88,8 @@ export async function resumeRepair(id: string, deps: RepairDependencies, control
 
 async function runRepair(id: string, initial: RepairState | null, deps: RepairDependencies, { interruptAfter, offline }: RepairControls) {
   if (interruptAfter !== undefined && (!Number.isInteger(interruptAfter) || interruptAfter < 1 || interruptAfter > 32)) throw new Error("interrupt-after must be 1–32 checkpoints.");
+  if (deps.live && !offline) await bindLiveRepair(id, deps.live);
+  else if (offline && await isWatchOwnedRepair(id)) throw new Error("Night Watch owns this repair.");
   const store = await openJobStore(id, initial !== null);
   try {
     const claimed = await store.saveIf(id, current => {
@@ -181,14 +189,17 @@ async function executeRepair(store: SqliteWorkflowRunStore, id: string, initial:
       if (attempt?.status === "reserved") return { recoveredReservation: true };
       const previous = state.attempts[category].at(-1);
       if (attempt || previous?.status === "pending-verification" ||
-          (previous?.status === "rejected" && ["unsafe-result", "source-changed", "budget-exhausted"].includes(previous.reason))) return { skipped: true };
+          (previous?.status === "rejected" && ["unsafe-result", "source-changed", "budget-exhausted", "termination-unconfirmed"].includes(previous.reason))) return { skipped: true };
       if (slot !== state.attempts[category].length + 1) throw new Error("Nonsequential attempt.");
       if (offline) throw new Error("Unexpected offline provider invocation.");
       const prompt = buildPrompt(request.id, await sourceFor(category), groupFor(category));
       // The reservation survives a crash even if the subprocess never starts or never returns.
       await mutate(current => ({ ...current, state: markAttempt(current.state, category, slot, { status: "reserved" }) }));
-      try { response = await deps.invoke(prompt, { category, sourceHash: request.hash, proposalId: request.id, slot }); }
-      catch { response = { ok: false, reason: "launch-failed" }; }
+      const invoke = (ticket?: LiveTicket) => deps.invoke(prompt, { category, sourceHash: request.hash, proposalId: request.id, slot, ticket, signal: deps.signal });
+      try {
+        response = deps.signal?.aborted ? { ok: false, reason: "interrupted" } :
+          deps.live ? await invokeAdmitted(id, deps.live, invoke) : await invoke();
+      } catch { response = { ok: false, reason: "launch-failed" }; }
       return { attempted: true };
     }
     if (attempt?.status !== "reserved") return { skipped: true };

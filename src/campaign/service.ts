@@ -2,6 +2,7 @@ import { AgentWorkflowRunner } from "@future-agi/omega-core";
 import { fingerprint } from "../orchestration/job.js";
 import { openJobStore, ownerAlive, TIMEZONE_VERSION } from "../orchestration/store.js";
 import { proposalId } from "../repair/proposal.js";
+import { admitLiveCampaign, type LiveWatchOwner } from "../repair/live-admission.js";
 import { qualityForRevision } from "../quality/store.js";
 import type { InvokeTirion, ModelResponse } from "../repair/service.js";
 import { CATEGORIES, sha256, TARGET, type ReadSource } from "../repair/source.js";
@@ -18,7 +19,8 @@ export interface Controls { signal?: AbortSignal; log?: (event: Event) => void;
   afterChild?: (stage: string, id: string) => Promise<void>;
   /** An outer scheduler may hold the shared supervisor lease around each child. */
   claimChild?: (kind: "detection" | "repair" | "verification", id: string) => Promise<() => Promise<void>>;
-  allowProvider?: () => boolean }
+  allowProvider?: () => boolean;
+  liveWatch?: LiveWatchOwner }
 
 async function project(id: string, { state, checkpoint }: Snapshot) {
   const plan = partitions(state.config);
@@ -77,6 +79,7 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
     if ((config.mode === "offline" && deps.provider) || (config.mode !== "offline" && deps.provider?.mode !== config.mode)) {
       throw new Error("Campaign provider mode requires matching explicit authorization.");
     }
+    if (config.mode === "live") await admitLiveCampaign(id, config.scope, config.requestBudget, controls.liveWatch);
     const readSource: ReadSource = async (category, revision) => {
       const value = await deps.readSource(category, revision);
       if (value.category !== category || value.revision !== revision || value.targetFile !== TARGET[category] || value.hash !== sha256(value.source)) {
@@ -167,15 +170,16 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
         if (assignment && config.mode !== "offline") {
           const detection = state.detections.find(row => row.id === assignment.detectionId)!;
           const invoke: InvokeTirion = async (prompt, binding) => {
-            if (controls.signal?.aborted) return { ok: false, reason: "interrupted" };
-            if (accountingFailed || controls.allowProvider?.() === false) return { ok: false, reason: "unsafe-result" };
+            if (controls.signal?.aborted) return { ok: false, reason: "interrupted", termination: "confirmed" };
+            if (accountingFailed || controls.allowProvider?.() === false) return { ok: false, reason: "unsafe-result", termination: "confirmed" };
             if (!binding || !assignment.categories.includes(binding.category) || binding.sourceHash !== hashes[binding.category] ||
                 binding.proposalId !== proposalId(assignment.detectionId, detection.evidenceHash, binding.category, binding.sourceHash) ||
                 (binding.slot !== 1 && binding.slot !== 2)) {
               accountingFailed = true;
-              return { ok: false, reason: "unsafe-result" };
+              return { ok: false, reason: "unsafe-result", termination: "confirmed" };
             }
-            if (saved.state.reservations.length >= config.requestBudget) return { ok: false, reason: "budget-exhausted" };
+            if (saved.state.reservations.length >= config.requestBudget) return { ok: false, reason: "budget-exhausted", termination: "confirmed" };
+            let dispatched = false;
             try {
               await save(current => {
                 const existing = current.state.reservations;
@@ -185,15 +189,20 @@ async function execute(id: string, fresh: CampaignConfig | null, deps: Dependenc
               });
               log("provider-reserved", stage);
               let response: ModelResponse;
+              dispatched = true;
               try { response = await deps.provider!.invoke(prompt, binding); } catch { response = { ok: false, reason: "launch-failed" }; }
-              if (!response.ok && !FAILURE_KINDS.includes(response.reason)) response = { ok: false, reason: "provider-failed" };
+              if (!response.ok && !FAILURE_KINDS.includes(response.reason)) response = { ok: false, reason: "provider-failed", termination: response.termination };
+              if (config.mode === "live" && response.termination !== "confirmed") response = { ok: false, reason: "termination-unconfirmed" };
               const result = response.ok ? "received" : response.reason;
               await save(current => ({ ...current, state: { ...current.state, reservations: current.state.reservations.map(row =>
                 row.proposalId === binding.proposalId && row.slot === binding.slot ? { ...row, result } : row) } }));
               return response;
-            } catch { accountingFailed = true; return { ok: false, reason: "unsafe-result" }; }
+            } catch { accountingFailed = true; return { ok: false, reason: "unsafe-result", termination: dispatched ? "uncertain" : "confirmed" }; }
           };
-          const result = await withChild("repair", assignment.id, () => repair(assignment, detection, config.revision, { readSource: boundRead, invoke }));
+          const result = await withChild("repair", assignment.id, () => repair(assignment, detection, config.revision, {
+            readSource: boundRead, invoke, signal: controls.signal,
+            live: config.mode === "live" ? { campaignId: id, watch: controls.liveWatch } : undefined
+          }));
           if (accountingFailed) throw new Error("Campaign request accounting failed.");
           await childDone("repair", assignment.id, result.reused, current => ({ ...current, repairs: [...current.repairs, result.receipt] }));
         }

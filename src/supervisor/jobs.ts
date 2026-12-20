@@ -1,6 +1,7 @@
 import { openJobStore, ownerAlive, unpackRecord } from "../orchestration/store.js";
 import { MAX_ATTEMPTS } from "../orchestration/job.js";
 import { offlineRepairBlocked } from "../repair/service.js";
+import { isWatchOwnedRepair } from "../repair/live-admission.js";
 import { MAX_RUNS, readRecord } from "../repair/store.js";
 import { inspectVerification } from "../verification/workflow.js";
 
@@ -40,7 +41,7 @@ export async function observe(job: Job): Promise<Observation> {
       const saved = readRecord(job.id, record);
       const { state, checkpoint } = saved;
       const phase = state.phase === "running" && !ownerAlive(state.owner!) ? "interrupted" : state.phase;
-      return { disposition: classify(phase, state.runs, MAX_RUNS, offlineRepairBlocked(saved)), runs: state.runs,
+      return { disposition: classify(phase, state.runs, MAX_RUNS, offlineRepairBlocked(saved) || await isWatchOwnedRepair(job.id)), runs: state.runs,
         progress: checkpoint?.completedNodeIds.length ?? 0, checkpoint: safeCheckpoint(checkpoint?.id) };
     } finally { store.close(); }
   } catch { return empty("damaged-or-unavailable"); }

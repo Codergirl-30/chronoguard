@@ -3,6 +3,9 @@ import type { Dependencies } from "../campaign/service.js";
 import { openJobStore, ownerAlive } from "../orchestration/store.js";
 import { qualityForRevision } from "../quality/store.js";
 import { sha256, TARGET } from "../repair/source.js";
+import { bindLiveWatch, type WatchBinding } from "../repair/live-admission.js";
+import { repairId } from "../repair/store.js";
+import { partitions } from "../campaign/plan.js";
 import { backoffMs } from "../supervisor/ledger.js";
 import { existingCampaign, invokeCampaign, receipt } from "./campaign.js";
 import { checked, schedule, watchId, type Config } from "./plan.js";
@@ -30,6 +33,17 @@ async function drive(id: string, fresh: Config | null, deps: Dependencies, { sig
     if ((deps.provider && deps.provider.mode !== config.provider) || (config.mode === "overnight" && clock !== wall)) throw new Error("Watch admission refused.");
     const source = await deps.readSource("auth", config.revision);
     if (source.revision !== config.revision || source.category !== "auth" || source.targetFile !== TARGET.auth || source.hash !== sha256(source.source)) throw new Error("Watch revision binding failed.");
+    let liveWatch: WatchBinding | undefined;
+    let liveUnavailable = false;
+    if (config.provider === "live") {
+      const scheduled = schedule(config, 0).find(task => task.campaign?.mode === "live");
+      if (!scheduled?.campaignId || !scheduled.campaign) throw new Error("Live watch campaign missing.");
+      const owner = { watchId: id, campaignId: scheduled.campaignId, budget: config.budget };
+      try {
+        await bindLiveWatch(owner, partitions(scheduled.campaign).map(partition => repairId(partition.id)));
+        liveWatch = owner;
+      } catch { liveUnavailable = true; }
+    }
     const claim = await store.saveIf(id, record => {
       const at = clock.now();
       if (fresh) {
@@ -124,7 +138,7 @@ async function drive(id: string, fresh: Config | null, deps: Dependencies, { sig
         try { prior = await existingCampaign(scheduled); } catch { error = "campaign-state-unavailable"; }
         const reused = prior?.status === "completed";
         const blocked = error || (reused ? null : expired ? "deadline-missed" : current.attempts >= RETRIES ? "retry-budget-exhausted" :
-          scheduled.campaign?.mode !== undefined && scheduled.campaign.mode !== "offline" && (saved.holdLive || deps.provider?.mode !== config.provider) ?
+          scheduled.campaign?.mode !== undefined && scheduled.campaign.mode !== "offline" && (saved.holdLive || liveUnavailable || deps.provider?.mode !== config.provider) ?
           (saved.holdLive ? "provider-termination-unconfirmed" : "provider-authorization-unavailable") : null);
         if (blocked) {
           let partial: Task["receipt"] = null;
@@ -154,7 +168,7 @@ async function drive(id: string, fresh: Config | null, deps: Dependencies, { sig
               const child = reused ? prior! : await invokeCampaign(scheduled, deps, prior, async () => update((state, at) => {
                 state.holdLive = true;
                 state.events.push({ at, event: "provider-held", task: scheduled.id, reason: "provider-termination-unconfirmed" });
-              }), signal);
+              }), signal, liveWatch && { ...liveWatch, epoch: ownerEpoch });
               result = await receipt(scheduled, child);
               childCompleted = child.status === "completed";
               if (!childCompleted) failure = child.status === "interrupted" ? "child-interrupted" : "child-failed";

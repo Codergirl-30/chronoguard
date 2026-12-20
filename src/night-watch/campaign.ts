@@ -1,6 +1,7 @@
 import { childRecord, detectionReceipt } from "../campaign/children.js";
 import type { Controls, Dependencies } from "../campaign/service.js";
 import type { ModelResponse } from "../repair/service.js";
+import type { LiveWatchOwner } from "../repair/live-admission.js";
 import { inspectCampaign, resumeCampaign, startCampaign } from "../campaign/service.js";
 import { fingerprint, sweepOptions } from "../orchestration/job.js";
 import { generateScenarios } from "../temporal/generator.js";
@@ -33,7 +34,7 @@ async function claimChild(kind: Job["kind"], id: string, uncertain: () => boolea
   return async () => release(job, claim.attempts, kind === "repair" && uncertain());
 }
 
-export async function invokeCampaign(task: Scheduled, deps: Dependencies, existing: Campaign | null, onUncertain: () => Promise<void>, signal?: AbortSignal) {
+export async function invokeCampaign(task: Scheduled, deps: Dependencies, existing: Campaign | null, onUncertain: () => Promise<void>, signal?: AbortSignal, liveWatch?: LiveWatchOwner) {
   if (!task.campaign || !task.campaignId) throw new Error("Campaign association missing.");
   let uncertain = false;
   const selected: Dependencies = { readSource: deps.readSource };
@@ -43,14 +44,15 @@ export async function invokeCampaign(task: Scheduled, deps: Dependencies, existi
       let response: ModelResponse;
       try { response = await provider.invoke(prompt, binding); } catch { response = { ok: false, reason: "launch-failed" }; }
       // The native adapter can return these before its child emits close; do not dispatch another request.
-      if (!response.ok && ["timeout", "output-limit", "launch-failed"].includes(response.reason)) {
+      if (provider.mode === "live" ? response.termination !== "confirmed" :
+        !response.ok && ["timeout", "output-limit", "launch-failed"].includes(response.reason)) {
         uncertain = true;
         await onUncertain();
       }
       return response;
     } };
   }
-  const controls: Controls = { claimChild: (kind, id) => claimChild(kind, id, () => uncertain), signal, allowProvider: () => !uncertain };
+  const controls: Controls = { claimChild: (kind, id) => claimChild(kind, id, () => uncertain), signal, liveWatch, allowProvider: () => !uncertain };
   return existing ? resumeCampaign(task.campaignId, selected, controls) : startCampaign(task.campaign, selected, controls);
 }
 

@@ -11,6 +11,7 @@ const suites = [
   'tests/detector/detector.test.ts',
   'tests/orchestration/jobs.test.ts',
   'tests/repair/adapter.test.ts',
+  'tests/repair/live-admission.test.ts',
   'tests/repair/security.test.ts',
   'tests/repair/workflow.test.ts',
   'tests/verification/auth.test.ts',

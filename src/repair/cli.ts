@@ -35,17 +35,23 @@ async function main(): Promise<void> {
   const interrupt = values["interrupt-after"];
   if (interrupt !== undefined && !/^[1-9][0-9]?$/.test(interrupt)) throw new Error("interrupt-after must be 1–32 checkpoints.");
   if (!values["tirion-exe"] || !values["git-exe"] || !values["tirion-workspace"]) throw new Error("Native executable paths and a separate empty Tirion workspace are required.");
+  const drain = new AbortController();
+  const stop = () => drain.abort();
   const deps = {
+    live: { campaignId: null }, signal: drain.signal,
     readSource: await gitSourceReader(values["git-exe"]),
     invoke: await tirionAdapter({ executable: values["tirion-exe"], workspace: values["tirion-workspace"], home: values["tirion-home"] })
   };
   const controls = { interruptAfter: interrupt === undefined ? undefined : Number(interrupt) };
   const id = command === "resume" ? values.repair! : repairId(values.detection!);
   if (!values.json) console.log(`Repair ID: ${id}`);
-  const result = command === "resume" ? await resumeRepair(id, deps, controls) :
-    await startRepair(values.detection!, isCategory(selection) ? selection : null, deps, controls);
-  print(result, values.json);
-  if (result.status === "failed" || (command === "live-smoke" && result.summary.pendingVerification !== 1)) process.exitCode = 1;
+  process.on("SIGINT", stop); process.on("SIGTERM", stop);
+  try {
+    const result = command === "resume" ? await resumeRepair(id, deps, controls) :
+      await startRepair(values.detection!, isCategory(selection) ? selection : null, deps, controls);
+    print(result, values.json);
+    if (result.status !== "completed" || (command === "live-smoke" && result.summary.pendingVerification !== 1)) process.exitCode = 1;
+  } finally { process.off("SIGINT", stop); process.off("SIGTERM", stop); }
 }
 
 function print(result: Awaited<ReturnType<typeof inspectRepair>>, json = false): void {

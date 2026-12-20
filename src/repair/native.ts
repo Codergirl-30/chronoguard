@@ -5,7 +5,7 @@ import { basename, isAbsolute, join, parse, relative, resolve, sep } from "node:
 import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = resolve(fileURLToPath(new URL("../../", import.meta.url)));
-export type NativeFailure = "timeout" | "output-limit" | "launch-failed";
+export type NativeFailure = "timeout" | "output-limit" | "launch-failed" | "interrupted";
 export class NativeError extends Error {
   constructor(readonly kind: NativeFailure) { super(kind); }
 }
@@ -69,20 +69,29 @@ export function platformEnvironment(): NodeJS.ProcessEnv {
 export interface NativeResult { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: Buffer }
 export interface NativeOptions {
   readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly timeoutMs: number; readonly maxBytes: number; readonly input?: string;
+  readonly signal?: AbortSignal;
 }
 export type NativeRunner = (file: string, args: readonly string[], options: NativeOptions) => Promise<NativeResult>;
 
 /** Bounded binary transport. Diagnostics are discarded and never returned or logged. */
 export const runNative: NativeRunner = (file, args, options) => new Promise((resolveResult, reject) => {
+  if (options.signal?.aborted) { reject(new NativeError("interrupted")); return; }
   const child = spawn(file, args, { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  let failed = false;
   let bytes = 0;
   const chunks: Buffer[] = [];
   const fail = (kind: NativeFailure) => {
+    if (failed) return;
+    failed = true;
     clearTimeout(timer);
-    child.kill("SIGKILL");
+    options.signal?.removeEventListener("abort", abort);
+    try { child.kill("SIGKILL"); } catch { /* This does not confirm termination. */ }
+    child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); child.unref();
     reject(new NativeError(kind));
   };
   const timer = setTimeout(() => fail("timeout"), options.timeoutMs);
+  const abort = () => fail("interrupted");
+  options.signal?.addEventListener("abort", abort, { once: true });
   const receive = (chunk: Buffer, retain: boolean) => {
     bytes += chunk.length;
     if (bytes > options.maxBytes) { fail("output-limit"); return; }
@@ -91,7 +100,11 @@ export const runNative: NativeRunner = (file, args, options) => new Promise((res
   child.stdout.on("data", (chunk: Buffer) => receive(chunk, true));
   child.stderr.on("data", (chunk: Buffer) => receive(chunk, false));
   child.on("error", () => fail("launch-failed"));
-  child.on("close", (code, signal) => { clearTimeout(timer); resolveResult({ code, signal, stdout: Buffer.concat(chunks) }); });
+  child.on("close", (code, signal) => {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abort);
+    if (!failed) resolveResult({ code, signal, stdout: Buffer.concat(chunks) });
+  });
   child.stdin.on("error", () => { /* close status decides whether a write failure mattered */ });
   child.stdin.end(options.input);
 });
