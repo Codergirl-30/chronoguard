@@ -11,7 +11,7 @@ import { RUNTIME_DIRECTORY } from "../../src/orchestration/store.js";
 import { platformEnvironment, REPO_ROOT, runNative } from "../../src/repair/native.js";
 import { consult, LIVE_MODEL, liveProvider, turnDiagnostic } from "../../src/mission/agents.js";
 import { approvedDiagnosticRevision, HISTORICAL_PILOT_REVISION, RATE_LIMITED_PILOT_REVISION } from "../../src/mission/pilot-admission.js";
-import { LOCAL_MODEL, ollamaProvider } from "../../src/mission/ollama.js";
+import { LOCAL_MODEL, SMALL_LOCAL_MODEL, ollamaProvider } from "../../src/mission/ollama.js";
 import { verifyRule } from "../../src/mission/billing.js";
 import { inspectMission, missionKey, runMission, type Mission } from "../../src/mission/service.js";
 import { dashboardServer } from "../../src/dashboard/server.js";
@@ -159,6 +159,24 @@ test("local Ollama mode preserves ledger identities and hands off without touchi
   assert.deepEqual(calls, ["investigator", "reviewer"]);
   assert.equal(result.investigator.runId, handoff.investigator.runId);
   assert.equal(result.correction?.verdict, "verified");
+});
+
+test("local 3B uses its own ledger and bounded model settings (mocked)", async t => {
+  const mission = fresh(t, "local-3b");
+  for (const mode of ["local", "live", "fixture"] as const) {
+    assert.notEqual(missionKey(mission), missionKey({ ...mission, mode }));
+  }
+  const handoff = await runMission(mission, () => ollamaProvider(async body => {
+    const request = JSON.parse(body);
+    assert.equal(request.model, SMALL_LOCAL_MODEL);
+    assert.equal(request.options.num_thread, 4);
+    assert.equal(request.options.num_predict, 192);
+    return Buffer.from(JSON.stringify({ model: SMALL_LOCAL_MODEL, done: true, done_reason: "stop", eval_count: 8,
+      message: { role: "assistant", content: '{"probe":"non-leap-century"}' } }));
+  }, SMALL_LOCAL_MODEL), true);
+  assert.equal(handoff.mode, "local-3b");
+  assert.equal(handoff.status, "at-handoff");
+  assert.equal((await inspectMission(mission, snapshot)).id, handoff.id);
 });
 
 test("invalid local Ollama responses hold the turn without falling back or replaying", async t => {

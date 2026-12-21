@@ -2,6 +2,7 @@ import { request } from "node:http";
 import type { ModelProvider } from "@future-agi/omega-core";
 
 export const LOCAL_MODEL = "qwen2.5:7b";
+export const SMALL_LOCAL_MODEL = "qwen2.5:3b";
 const maxOutputTokens = 192;
 const maxResponseBytes = 32_768;
 const localErrors = new WeakMap<ModelProvider, string>();
@@ -33,10 +34,10 @@ function requestLocal(body: string, signal: AbortSignal): Promise<Buffer> {
 }
 
 // The injectable transport is for tests; the CLI never supplies a transport or endpoint override.
-export function ollamaProvider(transport = requestLocal): ModelProvider {
+export function ollamaProvider(transport = requestLocal, model: typeof LOCAL_MODEL | typeof SMALL_LOCAL_MODEL = LOCAL_MODEL): ModelProvider {
   let sent = false;
   const provider: ModelProvider = {
-    id: LOCAL_MODEL, supports: ["text"], honorsMaxOutputTokens: true,
+    id: model, supports: ["text"], honorsMaxOutputTokens: true,
     async generate(input) {
       if (sent) throw new Error("Local provider already attempted this turn.");
       localErrors.set(provider, "local request rejected before dispatch");
@@ -45,8 +46,8 @@ export function ollamaProvider(transport = requestLocal): ModelProvider {
         if ((role !== "system" && role !== "user") || typeof content !== "string") throw new Error("Unsupported local prompt.");
         return { role, content };
       });
-      const body = JSON.stringify({ model: LOCAL_MODEL, messages, stream: false, format: "json",
-        options: { num_predict: maxOutputTokens, temperature: 0 } });
+      const body = JSON.stringify({ model, messages, stream: false, format: "json",
+        options: { num_predict: maxOutputTokens, temperature: 0, ...(model === SMALL_LOCAL_MODEL ? { num_thread: 4 } : {}) } });
       if (Buffer.byteLength(body) > 8192) throw new Error("Local request exceeds byte limit.");
       sent = true;
       localErrors.set(provider, "local transport or daemon failed; check the loopback daemon and installed model");
@@ -54,7 +55,7 @@ export function ollamaProvider(transport = requestLocal): ModelProvider {
       localErrors.set(provider, "local response was invalid, truncated, or outside policy");
       if (response.byteLength > maxResponseBytes) throw new Error("Local response exceeds byte limit.");
       const output = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(response));
-      if (output?.model !== LOCAL_MODEL || output.done !== true || output.done_reason !== "stop" ||
+      if (output?.model !== model || output.done !== true || output.done_reason !== "stop" ||
           !Number.isSafeInteger(output.eval_count) || output.eval_count < 0 || output.eval_count > maxOutputTokens ||
           output.message?.role !== "assistant" ||
           typeof output.message.content !== "string" || (output.message.tool_calls !== undefined &&

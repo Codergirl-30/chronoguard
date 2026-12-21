@@ -75,8 +75,8 @@ function render(report) {
   quality.append(el("p", report.sonar.status === "available" ?
     `SonarQube Cloud: ${report.sonar.evidence.qualityGate}. Operator-imported repository evidence; not independently authenticated.` :
     `SonarQube Cloud: ${report.sonar.status}. No passing gate established for this revision.`));
-  const local = report.mode === "local";
-  const source = fixture ? "Fixture · Omega runtime, scripted decisions" : local ? "Local model · Omega runtime via Ollama" : "Live pilot ledger · read only";
+  const local = report.mode === "local" || report.mode === "local-3b";
+  const source = fixture ? "Fixture · Omega runtime, scripted decisions" : local ? `Local Qwen2.5 ${report.mode === "local-3b" ? "3B" : "7B"} · Omega runtime via Ollama` : "Live pilot ledger · read only";
   const heldDetail = local ? "Local-only turn held. No replay." : "The local reservation does not establish HTTP dispatch or provider billing. No replay.";
   evidence.replaceChildren(el("p", source, "eyebrow"),
     el("p", held ? `Held at ${report.reserved}. ${heldDetail}` :

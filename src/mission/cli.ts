@@ -4,15 +4,15 @@ import { validRevision, gitSourceReader } from "../repair/source.js";
 import { liveProvider } from "./agents.js";
 import { MissionHalt, runMission } from "./service.js";
 import { approvedDiagnosticRevision } from "./pilot-admission.js";
-import { ollamaProvider } from "./ollama.js";
+import { ollamaProvider, SMALL_LOCAL_MODEL } from "./ollama.js";
 
-const usage = "node --import tsx src/mission/cli.ts --revision FULL_HEAD --git-exe PATH (--fixture | --local-ollama | --authorize-live --approved-diagnostic-revision FULL_HEAD) [--stop-at-handoff for fixture or local]";
+const usage = "node --import tsx src/mission/cli.ts --revision FULL_HEAD --git-exe PATH (--fixture | --local-ollama | --local-ollama-3b | --authorize-live --approved-diagnostic-revision FULL_HEAD) [--stop-at-handoff for fixture or local]";
 let failure = `Invalid pilot arguments.\n${usage}`;
 try {
   const { values: v } = parseArgs({ options: { revision: { type: "string" }, "git-exe": { type: "string" },
-    fixture: { type: "boolean" }, "local-ollama": { type: "boolean" }, "authorize-live": { type: "boolean" },
+    fixture: { type: "boolean" }, "local-ollama": { type: "boolean" }, "local-ollama-3b": { type: "boolean" }, "authorize-live": { type: "boolean" },
     "approved-diagnostic-revision": { type: "string" }, "stop-at-handoff": { type: "boolean" } } });
-  if (!v.revision || !validRevision(v.revision) || !v["git-exe"] || [v.fixture, v["local-ollama"], v["authorize-live"]].filter(Boolean).length !== 1 ||
+  if (!v.revision || !validRevision(v.revision) || !v["git-exe"] || [v.fixture, v["local-ollama"], v["local-ollama-3b"], v["authorize-live"]].filter(Boolean).length !== 1 ||
       (!v["authorize-live"] && v["approved-diagnostic-revision"] !== undefined) || (v["authorize-live"] && v["stop-at-handoff"])) throw new Error(usage);
   const revision = v.revision;
   failure = "Live diagnostic admission refused: a separate, explicitly approved full HEAD revision is required; the previous pilots are held.";
@@ -29,8 +29,8 @@ try {
     return { content: request.messages.some(message => typeof message.content === "string" && message.content.includes('"followUp"')) ?
       '{"cause":"month-overflow","rule":"clamp-target-month"}' : '{"probe":"non-leap-century"}' };
   } });
-  const mode = v.fixture ? "fixture" : v["local-ollama"] ? "local" : "live";
-  const report = await runMission({ revision, mode }, mode === "fixture" ? fixture : mode === "local" ? ollamaProvider : () => liveProvider(key!), v["stop-at-handoff"]);
+  const mode = v.fixture ? "fixture" : v["local-ollama"] ? "local" : v["local-ollama-3b"] ? "local-3b" : "live";
+  const report = await runMission({ revision, mode }, mode === "fixture" ? fixture : mode === "local" ? ollamaProvider : mode === "local-3b" ? () => ollamaProvider(undefined, SMALL_LOCAL_MODEL) : () => liveProvider(key!), v["stop-at-handoff"]);
   console.log(JSON.stringify(report, null, 2));
   if (report.status === "reviewed" && report.correction?.verdict !== "verified") process.exitCode = 2;
 } catch (error) {

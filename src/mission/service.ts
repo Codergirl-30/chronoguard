@@ -8,7 +8,7 @@ import { localDiagnostic } from "./ollama.js";
 
 export class MissionHalt extends Error {}
 
-export const missionModes = ["fixture", "live", "local"] as const;
+export const missionModes = ["fixture", "live", "local", "local-3b"] as const;
 export type Mission = { revision: string; mode: typeof missionModes[number] };
 export const isMissionMode = (value: unknown): value is Mission["mode"] => missionModes.some(mode => mode === value);
 interface Decision { cause: "month-overflow" | "insufficient"; rule: Rule }
@@ -119,14 +119,14 @@ export async function runMission(mission: Mission, provider: () => ModelProvider
     } catch {
       // Do not replay a potentially billed turn, or persist untrusted provider output/diagnostics.
       const detail = validatedDecision ? "checkpoint commit failed" : receivedDecision ? "decision failed mission validation or reservation check" : localDiagnostic(selected) ?? turnDiagnostic(selected);
-      const hold = mission.mode === "local" ? "its local-only turn remains held" : "its reservation remains charged";
+      const hold = (mission.mode === "local" || mission.mode === "local-3b") ? "its local-only turn remains held" : "its reservation remains charged";
       throw new MissionHalt(`${role} did not commit (${detail}); ${hold}. No automatic retry.`);
     }
   }
   try {
     const record = await store.get(id);
     state = record ? read(id, record) : initial;
-    if (state.reserved) throw new MissionHalt(`Prior ${state.reserved} turn has no committed decision (${state.reservations} ${mission.mode === "local" ? "local-only" : "charged"}); refusing replay.`);
+    if (state.reserved) throw new MissionHalt(`Prior ${state.reserved} turn has no committed decision (${state.reservations} ${(mission.mode === "local" || mission.mode === "local-3b") ? "local-only" : "charged"}); refusing replay.`);
     const first = baseline();
     if (!state.investigator) await turn("investigator", { baseline: first }, (value, prior, proof) => {
       const { probe } = fields(value, ["probe"]);

@@ -59,7 +59,7 @@ export function dashboardServer(port: number, selection: Selection | Mission, lo
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values } = parseArgs({ options: { detection: { type: "string" }, repair: { type: "string" }, verification: { type: "string" }, watch: { type: "string" }, "calendar-revision": { type: "string" }, "calendar-mode": { type: "string" }, port: { type: "string", default: "4780" }, help: { type: "boolean" } } });
-    if (values.help) console.log("node --import tsx src/dashboard/server.ts (--detection ID [--repair ID] [--verification ID] [--watch ID] | --calendar-revision FULL_SHA --calendar-mode fixture|live|local) [--port 4780]");
+    if (values.help) console.log("node --import tsx src/dashboard/server.ts (--detection ID [--repair ID] [--verification ID] [--watch ID] | --calendar-revision FULL_SHA --calendar-mode fixture|live|local|local-3b) [--port 4780]");
     else {
       const { detection, repair, verification, watch, "calendar-revision": revision, "calendar-mode": mode } = values;
       const jobIds = [detection, repair, verification, watch];
