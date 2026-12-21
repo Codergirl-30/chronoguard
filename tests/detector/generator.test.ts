@@ -51,6 +51,8 @@ test("generation respects narrow ranges, caps and input validation", () => {
 
 test("canonical serialization and IDs do not depend on object key order", () => {
   assert.equal(canonicalJson({ z: null, a: [{ y: false, b: true }] }), '{"a":[{"b":true,"y":false}],"z":null}');
+  assert.equal(canonicalJson({ "é": 1, a: 2, "_": 3, A: 4, "😀": 5, "\ue000": 6 }),
+    '{"A":4,"_":3,"a":2,"é":1,"😀":5,"\ue000":6}');
   assert.notEqual(canonicalJson([1, 2]), canonicalJson([2, 1]));
   assert.throws(() => canonicalJson(Number.NaN), TypeError);
   const simulatedAt = "2024-01-31T09:00:00.000Z";

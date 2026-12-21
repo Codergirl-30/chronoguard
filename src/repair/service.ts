@@ -3,6 +3,7 @@ import { fingerprint } from "../orchestration/job.js";
 import { inspectJob } from "../orchestration/service.js";
 import { openJobStore, ownerAlive } from "../orchestration/store.js";
 import { CONTRACTS, type FailureGroup } from "../temporal/evidence.js";
+import { compareCodeUnits } from "../temporal/order.js";
 import type { Category } from "../temporal/scenario.js";
 import { buildPrompt, proposalId, validateProposal } from "./proposal.js";
 import { bindLiveRepair, invokeAdmitted, isWatchOwnedRepair, type LiveOwner, type LiveTicket } from "./live-admission.js";
@@ -50,7 +51,7 @@ async function loadCompleted(id: string): Promise<DetectionInput> {
 function binding(input: DetectionInput): DetectionBinding {
   if (!validRevision(input.revision) || !hexId.test(input.evidenceHash)) throw new Error("Detection evidence lacks verified identity metadata.");
   const categories = input.groups.filter(group => isCategory(group.category) && group.rule === CONTRACTS[group.category] &&
-    group.reproductions.some(item => item.status === "mismatch")).map(group => group.category).sort();
+    group.reproductions.some(item => item.status === "mismatch")).map(group => group.category).sort(compareCodeUnits);
   if (new Set(categories).size !== categories.length) throw new Error("Duplicated detection categories.");
   return { revision: input.revision, evidenceHash: input.evidenceHash, categories };
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { compareCodeUnits } from "./order.js";
 import type { Category, Outcome, Scenario, ScenarioDraft } from "./scenario.js";
 
 /** Canonical JSON for the evidence schema: sorted object keys, ordered arrays, no silent coercion. */
@@ -8,7 +9,7 @@ export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${Array.from(value, item => canonicalJson(item)).join(",")}]`;
   if (typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
     const record = value as Record<string, unknown>;
-    return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
+    return `{${Object.keys(record).sort(compareCodeUnits).map(key => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`;
   }
   throw new TypeError("Evidence must be plain JSON data.");
 }

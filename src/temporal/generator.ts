@@ -1,4 +1,5 @@
 import { identifyScenario } from "./evidence.js";
+import { compareCodeUnits } from "./order.js";
 import { isSupportedZone, offsetAt, resolveWallTime } from "./oracle.js";
 import { DAY_MS, DEFAULT_ZONES, MAX_RANGE_DAYS, MAX_SCENARIOS, iso, parseSweepDate, type Scenario, type ScenarioDraft } from "./scenario.js";
 
@@ -39,7 +40,7 @@ export function generateScenarios(options: SweepOptions): Scenario[] {
       requestedZones.some(zone => typeof zone !== "string" || !isSupportedZone(zone))) {
     throw new RangeError("timeZones must contain 1–8 IANA zones supported by this Node installation.");
   }
-  const zones = [...new Set<string>(requestedZones)].sort();
+  const zones = [...new Set<string>(requestedZones)].sort(compareCodeUnits);
   const random = seededRandom(seed);
   const choose = (count: number) => Math.floor(random() * count);
   const buckets = new Map<string, Map<string, ScenarioDraft>>();

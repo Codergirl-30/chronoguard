@@ -54,9 +54,20 @@ function importsAndExport(tree: ts.SourceFile) {
   return { imports, fn: exported[0], signature: tokens(tree.text.slice(exported[0].getStart(tree), exported[0].body!.getStart(tree))) };
 }
 
+function hasForbiddenText(text: string): boolean {
+  if (/^[^\S\r\n\u2028\u2029]*\/\/\//m.test(text) || /@(?:ts-|jsx|deno)|sourceMappingURL|https?:\/\/|-----BEGIN/i.test(text)) return true;
+  // Each delimiter owns the whitespace directly before it; inspect only a bounded suffix.
+  for (const delimiter of text.matchAll(/[:=]/g)) {
+    let end = delimiter.index;
+    while (end > 0 && /\s/.test(text[end - 1])) end--;
+    if (/(?:api[_ -]?key|authorization|password|secret)$/i.test(text.slice(Math.max(0, end - 13), end))) return true;
+  }
+  return false;
+}
+
 /** Static restriction, not a correctness proof or a substitute for execution isolation. */
 export function checkReplacement(original: string, replacement: string): void {
-  if (tokens(original) === tokens(replacement) || /^\s*\/\/\/|@(?:ts-|jsx|deno)|sourceMappingURL|https?:\/\/|-----BEGIN|(?:api[_ -]?key|authorization|password|secret)\s*[:=]/im.test(replacement)) no();
+  if (tokens(original) === tokens(replacement) || hasForbiddenText(replacement)) no();
   const diagnostics = ts.transpileModule(replacement, { reportDiagnostics: true, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).diagnostics;
   if (diagnostics?.some(diagnostic => diagnostic.category === ts.DiagnosticCategory.Error)) no();
   const before = ts.createSourceFile("original.ts", original, ts.ScriptTarget.ESNext, true);
@@ -82,7 +93,7 @@ export function checkReplacement(original: string, replacement: string): void {
   };
   for (const stmt of after.statements) {
     if (!ts.isImportDeclaration(stmt) && !ts.isFunctionDeclaration(stmt)) {
-      if (!ts.isVariableStatement(stmt) || stmt.modifiers?.length || !(stmt.declarationList.flags & ts.NodeFlags.Const) ||
+      if (!ts.isVariableStatement(stmt) || stmt.modifiers?.length || stmt.declarationList.getFirstToken(after)?.kind !== kind.ConstKeyword ||
           stmt.declarationList.declarations.some(d => !d.initializer || !constant(d.initializer))) no();
     }
     if (ts.isFunctionDeclaration(stmt) && (stmt.asteriskToken || !stmt.body || (stmt !== candidate.fn && stmt.modifiers?.length))) no();

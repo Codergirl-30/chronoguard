@@ -314,8 +314,9 @@ function atlas() {
     const center = svg('text', { x:180,y:179,'text-anchor':'middle',class:'dial-date' }); plot.append(center);
     const zone = svg('text', { x:180,y:196,'text-anchor':'middle' }); zone.textContent = 'UTC CALENDAR'; plot.append(zone);
     const dayMs=86400000;
-    const firstDay=year?[data.range.from,`${year}-01-01`].sort().at(-1):data.range.from;
-    const lastDay=year?[data.range.to,`${year}-12-31`].sort()[0]:data.range.to;
+    const yearStart=`${year}-01-01`, yearEnd=`${year}-12-31`;
+    const firstDay=year && yearStart>data.range.from ? yearStart : data.range.from;
+    const lastDay=year && yearEnd<data.range.to ? yearEnd : data.range.to;
     // Scheduler anchors are local dates, so a UTC record can fall outside the requested span.
     const start=Math.min(Date.parse(firstDay),...Array.from(grouped.keys(),day=>Date.parse(day)));
     const end=Math.max(Date.parse(lastDay),...Array.from(grouped.keys(),day=>Date.parse(day)));

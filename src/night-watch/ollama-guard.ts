@@ -123,7 +123,10 @@ export function overnightOllamaGuard(signal: AbortSignal): CalendarGuard {
             if (result.code !== 0) throw new Error("Ollama tree termination unconfirmed.");
           }
           await Promise.race([done, wait(5000, undefined, { ref: false }).then(() => { throw new Error("Ollama shutdown unconfirmed."); })]);
-        })();
+        })().catch((error: unknown) => {
+          held = true;
+          throw error;
+        });
         const interrupt = () => { held = true; void stop().catch(() => {}); };
         const monitor = setInterval(() => { if (mustStop3b(freemem())) interrupt(); }, 1000);
         signal.addEventListener("abort", interrupt, { once: true });
@@ -149,7 +152,7 @@ export function overnightOllamaGuard(signal: AbortSignal): CalendarGuard {
         } finally {
           clearInterval(monitor);
           signal.removeEventListener("abort", interrupt);
-          try { await stop(); } catch (error) { held = true; throw error; }
+          await stop();
         }
       } finally { await rm(profile, { recursive: true, force: true }); }
     } finally { active = false; }

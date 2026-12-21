@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
+import { compareCodeUnits } from "../temporal/order.js";
 import type { Category } from "../temporal/scenario.js";
 import { checkedPath, platformEnvironment, REPO_ROOT, resolveNative, runNative, type NativeRunner } from "./native.js";
 
@@ -82,7 +83,7 @@ export async function verifySource(root: string, git: string, category: Category
     }
     if (relativePath === TARGET[category]) targetBytes = bytes;
   }
-  if (expectedIndex.sort().join("\0") !== index.split("\0").filter(Boolean).sort().join("\0") ||
+  if (expectedIndex.sort(compareCodeUnits).join("\0") !== index.split("\0").filter(Boolean).sort(compareCodeUnits).join("\0") ||
       index !== await indexText() || (await head()).trim() !== revision) throw new Error("Tracked index or source revision changed.");
   if (!targetBytes || targetBytes.length > 8192) throw new Error("Expected a bounded tracked synthetic source file.");
   return { category, targetFile: TARGET[category], revision, hash: sha256(targetBytes), source: decoder.decode(targetBytes) };

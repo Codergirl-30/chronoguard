@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { snapshot } from "../dashboard/snapshot.js";
 import { RUNTIME_DIRECTORY, ownerAlive } from "../orchestration/store.js";
 import { checkedPath, REPO_ROOT } from "../repair/native.js";
+import { compareCodeUnits } from "../temporal/order.js";
 import { OVERNIGHT_MS } from "./plan.js";
 import { decode, iso, type State } from "./store.js";
 
@@ -34,7 +35,7 @@ export function project(id: string, state: State) {
       nextEligibleAt: iso(state.tasks[index].notBefore), startedAt: first === null ? null : iso(first), completedAt: ended === null ? null : iso(ended),
       campaignId: plan[index].campaignId, window: plan[index].campaign?.window ?? null, coverage: receipt?.coverage ?? null, checkpoint: receipt?.checkpoint ?? null,
       detection: receipt?.detection ?? [], childRecovery: receipt?.recovery ?? [], reconciled: receipt?.reconciled ?? [] })),
-    coverage: { uniqueScenarios: scenarios.size, uniqueReproductions: rows.length, categories: [...new Set(rows.map(row => row.category))].sort(),
+    coverage: { uniqueScenarios: scenarios.size, uniqueReproductions: rows.length, categories: [...new Set(rows.map(row => row.category))].sort(compareCodeUnits),
       reproductionReferences: rows },
     repairs: state.tasks.flatMap(task => task.receipt?.repairs ?? []).filter(row => row.proposalStatus !== "offline"),
     verification: state.tasks.find(task => task.receipt?.verification)?.receipt?.verification ?? null,
