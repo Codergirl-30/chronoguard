@@ -6,6 +6,9 @@ import { test, type TestContext } from "node:test";
 import { partitions } from "../../src/campaign/plan.js";
 import { inspectCampaign, startCampaign } from "../../src/campaign/service.js";
 import { loadDashboard } from "../../src/dashboard/evidence.js";
+import { allows3bOptions, canStart3b, isolatedEnvironment, mustStop3b } from "../../src/night-watch/ollama-guard.js";
+import { calendarId } from "../../src/night-watch/calendar.js";
+import { SMALL_LOCAL_MODEL } from "../../src/mission/ollama.js";
 import { semanticId } from "../../src/night-watch/campaign.js";
 import { OVERNIGHT_MS, schedule, watchId, type Config } from "../../src/night-watch/plan.js";
 import { inspectWatch, exportWatch } from "../../src/night-watch/report.js";
@@ -24,7 +27,7 @@ function setup(t: TestContext, options: Partial<Config> = {}) {
   const tick = (ms: number) => { time += ms; };
   const config: Config = { revision: randomBytes(20).toString("hex"), label: "test-night", mode: "rehearsal", provider: "offline", budget: 0, ...options };
   const id = watchId(config), plan = schedule(config, time);
-  const ids = new Set([id]);
+  const ids = new Set([id, ...(config.local3b ? [calendarId(config.revision, id)] : [])]);
   for (const row of plan) if (row.campaignId && row.campaign) {
     ids.add(row.campaignId);
     for (const detection of partitions(row.campaign)) {
@@ -47,6 +50,11 @@ test("overnight plan is 375 minutes with distinct date windows; seed-only change
   const campaigns = plan.flatMap(row => row.campaign ? [row.campaign] : []);
   assert.equal(new Set(campaigns.map(row => row.window?.from)).size, 7);
   assert.ok(plan.every((row, i) => row.deadline > row.due && (!i || row.due >= plan[i - 1].deadline)));
+  const local = schedule({ revision: "a".repeat(40), label: "plan", mode: "overnight", provider: "offline", budget: 0, local3b: true }, 0);
+  assert.equal(local.at(-1)?.due, OVERNIGHT_MS);
+  assert.equal(local.find(row => row.id === "calendar-3b")?.due, 80 * 60_000);
+  assert.ok(local.every((row, i) => !i || row.due >= local[i - 1].deadline));
+  assert.throws(() => watchId({ revision: "a".repeat(40), label: "plan", mode: "overnight", provider: "live", budget: 1, local3b: true }), /offline/);
   const draft: ScenarioDraft = { category: "auth", timeZone: "UTC", simulatedAt: "2027-01-01T00:00:00.000Z", input: { expiresAt: "2027-01-01T00:00:00.000Z" } };
   assert.notEqual(identifyScenario(1, draft).id, identifyScenario(2, draft).id);
   assert.equal(semanticId(identifyScenario(1, draft)), semanticId(identifyScenario(2, draft)));
@@ -92,6 +100,84 @@ test("rehearsal claims once, reconciles a durably completed campaign, and export
   assert.ok(events.some(event => event.event === "interval" && event.kind === "waiting"));
   assert.ok(events.some(event => event.event === "child-reconciled"));
   await assert.rejects(exportWatch(id, directory), /EEXIST/);
+});
+
+test("overnight 3B guard keeps memory boundaries and a credential-free loopback daemon environment", () => {
+  const GiB = 2 ** 30;
+  assert.equal(canStart3b(6 * GiB - 1), false);
+  assert.equal(canStart3b(6 * GiB), true);
+  assert.equal(canStart3b(NaN), false);
+  assert.equal(mustStop3b(2 * GiB - 1), true);
+  assert.equal(mustStop3b(2 * GiB), false);
+  assert.equal(mustStop3b(NaN), true);
+  const env = isolatedEnvironment("isolated-profile", "verified-models");
+  assert.equal(env.OLLAMA_NO_CLOUD, "1");
+  assert.equal(env.OLLAMA_HOST, "127.0.0.1:11434");
+  assert.equal(env.OLLAMA_CONTEXT_LENGTH, "2048");
+  assert.equal(env.OLLAMA_NUM_PARALLEL, "1");
+  assert.equal(env.OLLAMA_KEEP_ALIVE, "0");
+  for (const key of ["PATH", "NODE_OPTIONS", "HTTPS_PROXY", "OLLAMA_API_KEY", "OPENAI_API_KEY", "CHRONOGUARD_PILOT_OPENAI_KEY"]) {
+    assert.equal(Object.hasOwn(env, key), false);
+  }
+});
+
+test("overnight 3B CLI admission rejects rehearsal and mixed provider flags", () => {
+  assert.equal(allows3bOptions("start", "rehearsal", false), false);
+  assert.equal(allows3bOptions("start", "overnight", true), false);
+  assert.equal(allows3bOptions("resume", undefined, true), false);
+  assert.equal(allows3bOptions("start", "overnight", false), true);
+  assert.equal(allows3bOptions("resume", undefined, false), true);
+});
+
+test("3B reconciles both child commit barriers after mocked crashes without replay", async t => {
+  const { config, clock, id } = setup(t, { local3b: true });
+  const calls: string[] = [];
+  const deps = { readSource: fakeSource };
+  const calendarGuard = { withTurn: async <T>(action: (transport?: (body: string) => Promise<Buffer>) => Promise<T | null>) => action(async body => {
+    const input = JSON.parse(body);
+    assert.equal(input.model, SMALL_LOCAL_MODEL);
+    assert.equal(input.options.num_thread, 4);
+    const review = body.includes("2100-02-28");
+    calls.push(review ? "reviewer" : "investigator");
+    const content = review ? '{"cause":"month-overflow","rule":"roll-over"}' : '{"probe":"non-leap-century"}';
+    return Buffer.from(JSON.stringify({ model: SMALL_LOCAL_MODEL, done: true, done_reason: "stop", eval_count: 12, message: { role: "assistant", content } }));
+  }) };
+  const afterChild = async (task: string) => { if (task === "calendar-3b") throw new Error("mocked crash at child commit barrier"); };
+  assert.equal((await startWatch(config, deps, { clock, calendarGuard, afterChild })).status, "interrupted");
+  assert.deepEqual(calls, ["investigator"]);
+  assert.equal((await resumeWatch(id, deps, { clock, calendarGuard, afterChild })).status, "interrupted");
+  assert.deepEqual(calls, ["investigator", "reviewer"]);
+  const report = await resumeWatch(id, deps, { clock });
+  assert.equal(report.status, "completed");
+  assert.equal(report.calendarMission?.status, "reviewed");
+  assert.equal(report.calendarMission?.reservations, 2);
+  assert.equal(report.calendarMission?.correction?.verdict, "rejected");
+  assert.equal(report.calendarMission?.correction?.failures, 62);
+  assert.equal(report.calendarMission?.applied, false);
+  assert.equal(report.provider.recordedReservations, 0);
+  assert.equal(report.qualifyingEnduranceClaim, false);
+  assert.deepEqual(await inspectWatch(id), report);
+});
+
+test("3B defers without reserving and holds an uncommitted turn without replay", async t => {
+  const { config, clock } = setup(t, { local3b: true });
+  let admissions = 0;
+  let calls = 0;
+  const report = await startWatch(config, { readSource: fakeSource }, { clock, calendarGuard: {
+    async withTurn(action) {
+      if (++admissions === 1) return null;
+      return action(async () => { calls++; throw new Error("mocked loss after reservation"); });
+    }
+  } });
+  assert.equal(admissions, 2);
+  assert.equal(calls, 1);
+  assert.equal(report.status, "completed-with-gaps");
+  assert.equal(report.calendarMission?.status, "held");
+  assert.equal(report.calendarMission?.reservations, 1);
+  assert.equal(report.calendarMission?.reserved, "investigator");
+  assert.ok(report.recovery.some(event => event.reason === "calendar-guard-deferred"));
+  assert.equal(report.investigations.at(-1)?.id, "morning-dossier");
+  assert.equal(report.investigations.at(-1)?.status, "completed");
 });
 
 test("single provider campaign preserves its budget and reports failed manual quality evidence separately", async t => {

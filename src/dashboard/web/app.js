@@ -566,6 +566,7 @@ function nightWatchSection(watch) {
     p(`${time(watch.elapsedMs)} wall time · ${time(watch.longestObservedSessionMs)} longest observed session · ${time(watch.durationsMs.active)} active · ${time(watch.durationsMs.waiting)} waiting · ${time(watch.durationsMs.unobserved)} unobserved`),
     p(`${watch.coverage.uniqueScenarios} distinct inputs · ${watch.coverage.uniqueReproductions} unique reproductions · ${watch.coverage.categories.length} defect categories.`),
     table(['Investigation','State','Campaign'],watch.investigations.map(task=>[task.id,[task.status,task.reason].filter(Boolean).join(' · '),task.campaignId ?? '—'])),
+    watch.calendarMission ? p(`Local ${watch.calendarMission.model} · ${watch.calendarMission.status} · ${watch.calendarMission.reservations} local reservations · independent calendar oracle: ${watch.calendarMission.correction?.verdict ?? 'not verified'}. No correction applied.`) : null,
     p(`Recovery records: ${watch.recovery.length}. Provider reservations recorded: ${watch.provider.recordedReservations}/${watch.provider.budget}${watch.provider.accountingComplete ? '' : ' (accounting incomplete)'}.`),
     p(`Saved repository quality evidence: ${watch.qualityEvidence.sonarQube.status}${watch.qualityEvidence.sonarQube.status === 'available' ? ` · reported gate ${watch.qualityEvidence.sonarQube.evidence.qualityGate} · manual import` : ''}.`),
     p(`Restricted authentication verification: ${watch.verification?.report.verdict ?? 'not recorded'}.`),

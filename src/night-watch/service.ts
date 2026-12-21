@@ -7,6 +7,7 @@ import { bindLiveWatch, type WatchBinding } from "../repair/live-admission.js";
 import { repairId } from "../repair/store.js";
 import { partitions } from "../campaign/plan.js";
 import { backoffMs } from "../supervisor/ledger.js";
+import { advanceCalendar, calendarMission, readCalendar, type CalendarGuard, type CalendarReceipt } from "./calendar.js";
 import { existingCampaign, invokeCampaign, receipt } from "./campaign.js";
 import { checked, schedule, watchId, type Config } from "./plan.js";
 import { project, runtimeLog } from "./report.js";
@@ -14,7 +15,7 @@ import { decode, encode, RETRIES, terminal, type Event, type State, type Task } 
 
 export interface Clock { now(): number; wait(ms: number, signal?: AbortSignal): Promise<void> }
 const wall: Clock = { now: Date.now, wait: async (ms, signal) => { await sleep(ms, undefined, { signal }); } };
-export interface Controls { signal?: AbortSignal; clock?: Clock;
+export interface Controls { signal?: AbortSignal; clock?: Clock; calendarGuard?: CalendarGuard;
   /** Trusted test seam: exercises the gap between a completed child and its parent commit. */
   afterChild?: (task: Task["id"]) => Promise<void> }
 
@@ -23,7 +24,7 @@ export function startWatch(config: Config, deps: Dependencies, controls: Control
 }
 export function resumeWatch(id: string, deps: Dependencies, controls: Controls = {}) { return drive(id, null, deps, controls); }
 
-async function drive(id: string, fresh: Config | null, deps: Dependencies, { signal, clock = wall, afterChild }: Controls) {
+async function drive(id: string, fresh: Config | null, deps: Dependencies, { signal, clock = wall, afterChild, calendarGuard }: Controls) {
   if (fresh?.provider !== undefined && fresh.provider !== "offline" && deps.provider?.mode !== fresh.provider) throw new Error("Explicit watch provider authorization required.");
   const store = await openJobStore(id, fresh !== null);
   try {
@@ -106,6 +107,54 @@ async function drive(id: string, fresh: Config | null, deps: Dependencies, { sig
       state.owner = null;
       state.longestObservedMs = Math.max(state.longestObservedMs, at - state.ownershipStarted);
     });
+    async function runCalendar(index: number) {
+      const scheduled = plan[index];
+      const mission = calendarMission(config!.revision, id);
+      let evidence: CalendarReceipt | null = null;
+      let stop: string | null = null;
+      try { evidence = await readCalendar(mission); }
+      catch { stop = "calendar-checkpoint-unavailable"; }
+      const finish = async (reason: string | null, status: "completed" | "blocked" | "waiting") => update((state, at) => {
+        endInterval(state, at);
+        const task = state.tasks[index];
+        task.status = status; task.reason = reason;
+        task.ended = status === "waiting" ? null : at;
+        if (status === "waiting") task.notBefore = Math.min(scheduled.deadline, at + 60_000);
+        if (evidence) task.calendar = evidence;
+        state.events.push({ at, task: scheduled.id, event: status === "waiting" ? "retry-scheduled" : status === "blocked" ? "task-stopped" : "child-reconciled",
+          ...(reason ? { reason } : {}), checkpoint: evidence?.id ?? null, verification: evidence?.correction?.verdict ?? "not-verified" });
+      });
+      if (evidence?.status === "reviewed") return finish("reconciled-calendar-review", "completed");
+      if (evidence?.status === "held") return finish("calendar-turn-held-no-replay", "blocked");
+      if (stop || clock.now() >= scheduled.deadline || !calendarGuard) {
+        return finish(stop ?? (clock.now() >= scheduled.deadline ? "deadline-missed" : "calendar-guard-unavailable"), "blocked");
+      }
+      await update((state, at) => {
+        const task = state.tasks[index];
+        task.status = "running"; task.first ??= at;
+        state.open = { kind: "active", task: scheduled.id, start: at, reason: "investigation" };
+        state.events.push({ at, task: scheduled.id, event: "task-started", checkpoint: evidence?.id ?? null });
+      });
+      // Recheck admission after the parent commit. The child owns the two-reservation budget.
+      if (signal?.aborted || clock.now() >= scheduled.deadline) return finish(signal?.aborted ? "watch-stopping" : "deadline-missed", signal?.aborted ? "waiting" : "blocked");
+      let dispatched = false;
+      try { dispatched = (await advanceCalendar(mission, calendarGuard, evidence, config!.mode === "rehearsal",
+        () => !signal?.aborted && clock.now() < scheduled.deadline)) !== null; }
+      catch { stop = "calendar-turn-unavailable"; }
+      if (dispatched) await afterChild?.(scheduled.id);
+      try { evidence = await readCalendar(mission); }
+      catch { return finish("calendar-checkpoint-unavailable", "blocked"); }
+      if (evidence?.status === "held") return finish("calendar-turn-held-no-replay", "blocked");
+      if (evidence?.status === "reviewed") return finish(null, "completed");
+      if (stop) return finish(stop, "blocked");
+      if (!dispatched) return finish("calendar-guard-deferred", "waiting");
+      if (evidence?.status !== "at-handoff") return finish("calendar-checkpoint-unavailable", "blocked");
+      await update((state, at) => {
+        endInterval(state, at);
+        Object.assign(state.tasks[index], { status: "interrupted", reason: "calendar-handoff", calendar: evidence });
+        state.events.push({ at, task: scheduled.id, event: "calendar-handoff", checkpoint: evidence.id });
+      });
+    }
     await persistLog();
     try {
       for (;;) {
@@ -132,6 +181,7 @@ async function drive(id: string, fresh: Config | null, deps: Dependencies, { sig
           await update((state, at) => { endInterval(state, at); });
           continue;
         }
+        if (scheduled.id === "calendar-3b") { await runCalendar(index); continue; }
         const expired = clock.now() >= scheduled.deadline && scheduled.id !== "morning-dossier";
         let prior = null;
         let error: string | null = null;

@@ -9,6 +9,7 @@ import { checkedPath } from "../repair/native.js";
 const maxBytes = 32 * 1024 * 1024;
 export const idPattern = /^[a-f0-9]{64}$/;
 export class Unavailable extends Error {}
+export class MissingSnapshot extends Unavailable {}
 function offline(file: string) {
   for (const suffix of ["-wal", "-shm", "-journal"]) {
     if (lstatSync(file + suffix, { throwIfNoEntry: false })) throw new Unavailable("Snapshot busy or unclean; close the worker before reviewing.");
@@ -20,7 +21,7 @@ export async function snapshot(id: string, directory = RUNTIME_DIRECTORY): Promi
   if (!idPattern.test(id)) throw new Error("Invalid job ID.");
   const file = join(directory, `${id}.sqlite`);
   const info = await checkedPath(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") throw new Unavailable("No saved record for this selection.");
+    if (error.code === "ENOENT") throw new MissingSnapshot("No saved record for this selection.");
     throw error;
   });
   if (!info.isFile() || info.nlink !== 1 || info.size > maxBytes) throw new Error("Unsafe or oversized snapshot.");

@@ -1,0 +1,20 @@
+{
+  "name": "chronoguard",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test:regression": "node scripts/run-regression.mjs",
+    "test:coverage": "node scripts/run-regression.mjs --coverage",
+    "test:temporal": "tsx --test tests/temporal/billing.test.ts tests/temporal/scheduler.test.ts tests/temporal/auth.test.ts"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

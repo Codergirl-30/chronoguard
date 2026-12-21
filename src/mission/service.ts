@@ -9,7 +9,7 @@ import { localDiagnostic } from "./ollama.js";
 export class MissionHalt extends Error {}
 
 export const missionModes = ["fixture", "live", "local", "local-3b"] as const;
-export type Mission = { revision: string; mode: typeof missionModes[number] };
+export type Mission = { revision: string; mode: typeof missionModes[number]; watchId?: string };
 export const isMissionMode = (value: unknown): value is Mission["mode"] => missionModes.some(mode => mode === value);
 interface Decision { cause: "month-overflow" | "insufficient"; rule: Rule }
 interface State {
@@ -25,7 +25,8 @@ type CommittedTurn = TurnReceipt & { completedAt: string; inputFingerprint: stri
 const graph: AgentWorkflow = { id: "chronoguard-calendar-mission-v1", name: "Calendar investigation handoff ledger",
   nodes: [{ id: "receipt", kind: "output" }], edges: [], entryNodeIds: ["receipt"], outputNodeId: "receipt" };
 export function missionKey(mission: Mission) {
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mission.revision) || !isMissionMode(mission.mode)) {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(mission.revision) || !isMissionMode(mission.mode) ||
+      (mission.watchId !== undefined && (mission.mode !== "local-3b" || !/^[a-f0-9]{64}$/.test(mission.watchId)))) {
     throw new Error("Invalid mission identity.");
   }
   return fingerprint(graph.id, mission);

@@ -4,9 +4,9 @@ import { validRevision } from "../repair/source.js";
 
 const MINUTE = 60_000;
 export const OVERNIGHT_MS = 375 * MINUTE;
-export interface Config { revision: string; label: string; mode: "rehearsal" | "overnight"; provider: CampaignConfig["mode"]; budget: number }
+export interface Config { revision: string; label: string; mode: "rehearsal" | "overnight"; provider: CampaignConfig["mode"]; budget: number; local3b?: true }
 export const TASKS = ["baseline", "billing-boundaries", "leap-and-year-transition", "dst-and-timezones", "auth-expiry", "additional-scenarios", "repair-and-verify", "quality-review", "morning-dossier"] as const;
-export type TaskId = typeof TASKS[number];
+export type TaskId = typeof TASKS[number] | "calendar-3b";
 const windows = [
   ["2027-01-01", "2027-12-31", "2027-06-15"],
   ["2025-01-25", "2025-03-02", "2025-01-31"],
@@ -35,12 +35,13 @@ export function checked(config: Config): Config {
       (provider === "live" && mode === "rehearsal") || !Number.isInteger(budget) || (provider === "offline" ? budget !== 0 : budget < 1 || budget > 6)) {
     throw new Error("Invalid Night Watch configuration.");
   }
-  return { revision, label, mode, provider, budget };
+  if (config.local3b !== undefined && (config.local3b !== true || provider !== "offline")) throw new Error("3B requires an offline watch.");
+  return { revision, label, mode, provider, budget, ...(config.local3b ? { local3b: true as const } : {}) };
 }
 export const watchId = (config: Config) => fingerprint("night-watch-v1", checked(config));
 export interface Scheduled { id: TaskId; description: string; due: number; deadline: number; campaign: CampaignConfig | null; campaignId: string | null }
 export function schedule(config: Config, started: number): Scheduled[] {
-  return TASKS.map((id, index) => {
+  const tasks: Scheduled[] = TASKS.map((id, index) => {
     const window = windows[index];
     const provider = id === "repair-and-verify" ? config.provider : "offline";
     const campaign = window ? normalize({ revision: config.revision, scope: watchId(config), mode: provider,
@@ -50,4 +51,12 @@ export function schedule(config: Config, started: number): Scheduled[] {
       deadline: started + (config.mode === "overnight" ? (id === "morning-dossier" ? 395 : offsets[index + 1]) * MINUTE : 180_000 + index * 1000),
       campaign, campaignId: campaign ? campaignId(campaign) : null };
   });
+  if (config.local3b) {
+    const due = started + (config.mode === "overnight" ? 80 * MINUTE : 1500);
+    const deadline = config.mode === "overnight" ? tasks[2].due : due + 180_000;
+    if (config.mode === "overnight") tasks[1].deadline = due;
+    tasks.splice(2, 0, { id: "calendar-3b", description: "Investigate UTC month overflow with local 3B and independently check its proposed rule.",
+      due, deadline, campaign: null, campaignId: null });
+  }
+  return tasks;
 }
