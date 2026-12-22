@@ -52,7 +52,41 @@ function observations(report) {
   return block;
 }
 
+function renderIsoWeek(report) {
+  const progress = section("ISO week investigation");
+  progress.append(el("p", `${report.status} · ${report.verdict} · ${report.runs} worker start(s)`, "stamp"),
+    el("p", "Interactive investigation; deterministic Omega verification. No repair was applied.", "lede"),
+    el("p", `Investigation ${report.id} · Trace ${report.traceId}`, "meta"));
+  if (report.checkpoint) progress.append(el("p", `Checkpoint ${report.checkpoint.id} · ${report.checkpoint.phase}`, "meta"));
+  if (report.resumedFrom) progress.append(el("p", `Resumed from ${report.resumedFrom}`, "meta"));
+  const results = section("Baseline and independent candidate verification");
+  for (const [label, receipt] of [["Baseline", report.baseline], ["Candidate", report.candidate]]) {
+    results.append(el("h3", label));
+    if (!receipt) { results.append(el("p", "Not committed")); continue; }
+    const { result } = receipt;
+    results.append(el("p", `${result.mismatches} mismatches across ${result.cases} cases · ${receipt.at}`),
+      el("p", `Stage checkpoint ${receipt.checkpoint} · Oracle ${result.oracleFingerprint}`, "meta"));
+    for (const row of result.observations) {
+      results.append(el("p", `${row.input}: observed ${row.actual ?? "rejected"}; expected ${row.expected ?? "rejected"}.`));
+    }
+  }
+  const references = section("Public sources");
+  const list = el("ul");
+  for (const source of report.citations) {
+    const row = el("li");
+    for (const [text, url] of [[`${source.project} issue`, source.issue], ["Official documentation", source.documentation]]) {
+      const link = el("a", text);
+      link.href = url;
+      row.append(link, document.createTextNode(" "));
+    }
+    list.append(row);
+  }
+  references.append(list);
+  evidence.replaceChildren(progress, results, references);
+}
+
 function render(report) {
+  if (report.mode === "iso-week") { renderIsoWeek(report); return; }
   const held = report.status === "held";
   const fixture = report.mode === "fixture";
   const chain = section("Who did what");
