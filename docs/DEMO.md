@@ -13,3 +13,33 @@
 | 2:30–3:00 | **Historical published proof:** Show both green Actions jobs and the SonarQube gate for that same historical revision, **83.1%** coverage versus **80%** required on new code. “The gate measures repository quality. Fixture checks verify only their modeled behavior; no repair was deployed.” |
 
 Review any recorded footage for account details, paths, private notifications, runtime identifiers and tokens before submitting. The package contains an outline, not a recorded video. See the [Morning Dossier](NIGHT-SHIFT.md) for evidence and exclusions.
+
+## SonarQube-driven Omega review
+
+The [sanitized export](sonar-review-evidence.json) comes from two recorded Omega runs. The positive run used a real SonarQube `OK` gate for the previously published revision `43cc88c`, not the revision that adds this workflow. The import is **operator-attested**: Omega validates its binding and freshness but does not independently authenticate it. The negative control changes the requested project key, not the imported evidence. It demonstrates a binding rejection, not a SonarQube gate failure.
+
+Replay in a clean checkout with Node 24 and PowerShell. The commands use only the checked-in public projection, not the original runtime. If the analysis has aged past the 90-day limit, use a new revision-bound import as described in the README; do not change the historical timestamp.
+
+```powershell
+npm ci --ignore-scripts
+$demo = Get-Content -Raw docs/sonar-review-evidence.json | ConvertFrom-Json
+$gate = $demo.decisions[0]
+$organization = 'codergirl-30'
+$project = 'Codergirl-30_chronoguard'
+$evidenceFile = Join-Path $PWD 'sonar-review-input.local.json'
+if (Test-Path $evidenceFile) { throw 'Import file already exists' }
+@{
+  schemaVersion = 1; organization = $organization; projectKey = $project
+  revision = $demo.revision; analysisId = $gate.analysisId; analyzedAt = $gate.analyzedAt
+  qualityGate = $gate.gate; metrics = @{}; referenceUrl = $gate.referenceUrl
+} | ConvertTo-Json | Set-Content -Encoding ascii $evidenceFile
+node --import tsx src/quality/cli.ts import --file $evidenceFile --revision $demo.revision --organization $organization --project $project
+if ($LASTEXITCODE -ne 0) { throw 'SonarQube evidence was not accepted' }
+node --import tsx src/quality/cli.ts review --revision $demo.revision --organization $organization --project $project
+if ($LASTEXITCODE -ne 0) { throw 'Expected a review handoff' }
+node --import tsx src/quality/cli.ts review --revision $demo.revision --organization $organization --project intentional-binding-control
+if ($LASTEXITCODE -ne 2) { throw 'Expected a binding hold' }
+Remove-Item -LiteralPath $evidenceFile
+```
+
+The valid run writes `queue-human-release-review` (`gate-passed`); the negative control writes `hold-release-review` (`evidence-binding`). Both decisions stay local, with `releaseAuthorized: false`. Replay generates its own trace IDs, which the public export omits along with runtime IDs, paths, and raw records.

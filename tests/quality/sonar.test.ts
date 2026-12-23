@@ -9,6 +9,8 @@ import { loadDashboard } from "../../src/dashboard/evidence.js";
 import { RUNTIME_DIRECTORY } from "../../src/orchestration/store.js";
 import { assess, MAX_ANALYSIS_AGE_MS, type Evidence } from "../../src/quality/sonar.js";
 import { importEvidence, qualityForRevision } from "../../src/quality/store.js";
+import { reviewDecision, runQualityReview } from "../../src/quality/workflow.js";
+import { openJobStore } from "../../src/orchestration/store.js";
 import { fakeSource } from "../repair/fixtures.js";
 
 // Synthetic SonarQube-shaped fixtures are used only in tests; nothing contacts SonarQube.
@@ -76,6 +78,52 @@ test("local imports revalidate persisted evidence and keep previous evidence on 
   assert.deepEqual(await qualityForRevision(revision, root), imported);
   await writeFile(join(root, `sonar-${revision}.json`), "malformed JSON");
   assert.equal((await qualityForRevision(revision, root)).status, "malformed");
+});
+
+test("release review requires a passing analysis-specific gate bound to the requested project and revision", () => {
+  const referenceUrl = "https://sonarcloud.io/api/qualitygates/project_status?analysisId=synthetic_analysis_01";
+  for (const qualityGate of ["OK", "ERROR", "WARN", "NONE"] as const) {
+    const result = reviewDecision(expectation, assess(evidence({ qualityGate, referenceUrl }), expectation, checkedAt));
+    assert.equal(result.action, qualityGate === "OK" ? "queue-human-release-review" : "hold-release-review");
+    assert.equal(result.releaseAuthorized, false);
+  }
+  assert.equal(reviewDecision(expectation, assess(evidence({ qualityGate: "OK" }), expectation, checkedAt)).reason, "analysis-reference-required");
+  const passing = assess(evidence({ qualityGate: "OK", referenceUrl }), expectation, checkedAt);
+  assert.equal(reviewDecision({ ...expectation, projectKey: "other" }, passing).reason, "evidence-binding");
+  assert.equal(reviewDecision({ ...expectation, revision: "b".repeat(40) }, passing).action, "hold-release-review");
+});
+
+test("Omega records a hold without evidence and queues one durable handoff once the gate passes", async t => {
+  const expected = { ...expectation, revision: randomBytes(20).toString("hex") };
+  await mkdir(RUNTIME_DIRECTORY, { recursive: true });
+  const root = await mkdtemp(join(RUNTIME_DIRECTORY, "quality-review-test-"));
+  const ids = new Set<string>();
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+    await rm(join(RUNTIME_DIRECTORY, `sonar-${expected.revision}.json`), { force: true });
+    for (const id of ids) for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      await rm(join(RUNTIME_DIRECTORY, `${id}.sqlite${suffix}`), { force: true });
+    }
+  });
+  const hold = await runQualityReview(expected);
+  ids.add(hold.id);
+  assert.equal(hold.action, "hold-release-review");
+  const source = join(root, "evidence.json");
+  await writeFile(source, JSON.stringify(evidence({ ...expected, analyzedAt: new Date(Date.now() - 1000).toISOString(), qualityGate: "OK",
+    referenceUrl: "https://sonarcloud.io/api/qualitygates/project_status?analysisId=synthetic_analysis_01" })));
+  assert.equal((await importEvidence(source, expected)).status, "available");
+  const handoff = await runQualityReview(expected);
+  ids.add(handoff.id);
+  assert.equal(handoff.action, "queue-human-release-review");
+  assert.notEqual(handoff.id, hold.id);
+  assert.deepEqual(await runQualityReview(expected), handoff);
+  const store = await openJobStore(handoff.id, false);
+  try {
+    const record = await store.get(handoff.id);
+    assert.equal(record?.traceId, handoff.traceId);
+    assert.equal(record?.run.status, "succeeded");
+    assert.ok(record?.run.steps.some(step => step.nodeId === "triage"));
+  } finally { store.close(); }
 });
 
 test("campaign and Morning Dossier project the same revision-bound evidence independently of candidate verification", async t => {

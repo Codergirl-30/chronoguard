@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "workflow": "chronoguard-sonar-review-v1",
+  "revision": "43cc88c9c6df33cae7ad7f6337e12f53e3100d23",
+  "provenance": "operator-attested SonarQube import",
+  "independentlyAuthenticatedByOmega": false,
+  "decisions": [
+    {
+      "scenario": "matching-project",
+      "action": "queue-human-release-review",
+      "reason": "gate-passed",
+      "gate": "OK",
+      "analysisId": "602f292e-4045-4b9f-9ff8-2a5da7ac14ed",
+      "analyzedAt": "2026-12-23T11:35:44.000Z",
+      "referenceUrl": "https://sonarcloud.io/api/qualitygates/project_status?analysisId=602f292e-4045-4b9f-9ff8-2a5da7ac14ed",
+      "releaseAuthorized": false
+    },
+    {
+      "scenario": "intentional-project-mismatch",
+      "action": "hold-release-review",
+      "reason": "evidence-binding",
+      "gate": null,
+      "analysisId": null,
+      "analyzedAt": null,
+      "referenceUrl": null,
+      "releaseAuthorized": false
+    }
+  ]
+}

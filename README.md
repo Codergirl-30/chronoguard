@@ -524,6 +524,26 @@ time and show unavailable, malformed, mismatched, or stale data without treating
 The Dossier labels manual evidence as not independently authenticated. SonarQube repository quality
 and verification of an unapplied candidate are separate evidence.
 
+### Omega release-review triage
+
+After importing a real gate with an analysis-specific `referenceUrl`, run:
+
+```powershell
+node --import tsx src/quality/cli.ts review --revision $analyzedRevision --organization $sonarOrganization --project $sonarProjectKey
+```
+
+Omega reads the revision-bound local import and records one durable SQLite handoff in the ignored
+runtime directory. `OK` queues human release review (exit 0); other gates, missing or stale evidence,
+and binding failures record a hold (exit 2). Exit 1 means the command could not record a decision.
+The JSON receipt includes the action, analysis ID and Omega trace ID. Re-running the same inputs and
+validated evidence returns the original receipt rather than adding another queue entry. Older entries
+are historical receipts, not current approval; re-evaluate before any release decision.
+
+The import is operator-attested, not independently authenticated by Omega. The workflow makes no
+network or model requests and does not approve, release, push, or modify a SonarQube result.
+See the [fresh-checkout demo and negative control](docs/DEMO.md#sonarqube-driven-omega-review)
+and the [sanitized decision export](docs/sonar-review-evidence.json).
+
 ## Night Watch Mode (Phase 9)
 
 The review-gated 3B integration is opt-in through `Config.local3b` on an offline watch. It adds a
