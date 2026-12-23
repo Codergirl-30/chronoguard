@@ -17,6 +17,7 @@ const suites = [
   'tests/verification/auth.test.ts',
   'tests/supervisor/recovery.test.ts',
   'tests/dashboard/dashboard.test.ts',
+  'tests/dashboard/source-compare.test.mjs',
   'tests/quality/sonar.test.ts',
   'tests/night-watch/watch.test.ts',
   'tests/mission/mission.test.ts',

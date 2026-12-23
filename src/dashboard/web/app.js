@@ -1,3 +1,5 @@
+import { alignSource } from './source-compare.js';
+
 const sections = ['headquarters', 'atlas', 'cases', 'locker', 'lab', 'watch', 'dossier'];
 const names = {
   auth: ['001', 'The Midnight Expiry', 'Authentication session expiry boundary'],
@@ -185,7 +187,15 @@ function overview() {
   const findings = chapter('04 ／ FORENSIC FINDINGS','At the very last millisecond',finding,v && p(labelFor(v.verdict),'meta'),link('Open the Laboratory ↗','lab'));
   brief.classList.add('chapter-compact');
   findings.classList.add('chapter-compact');
-  return el('div','editorial',hero,brief,chapter('03 ／ OPEN CASES','Three files from the future',caseGallery()),
+  const scopedLinks = Array.from(document.querySelectorAll('[data-dashboard-extra]:not([hidden])'), item => {
+    const anchor = el('a','action',item.querySelector('span').firstChild.textContent);
+    anchor.href = item.getAttribute('href');
+    return anchor;
+  });
+  const scopes = scopedLinks.length ? chapter('EXHIBIT INDEX','Choose an evidence scope',
+    p('Headquarters shows the selected detection, reproduction archive and linked proposal checks. The other dossiers use separate saved records; their counts are not combined.','lede'),
+    el('div','tools',...scopedLinks)) : null;
+  return el('div','editorial',hero,scopes,brief,chapter('03 ／ OPEN CASES','Three files from the future',caseGallery()),
     findings,
     chapter('05 ／ MORNING DOSSIER','The night, on record.',p('A printable intelligence report containing the selected investigation, evidence and limits.','lede'),link('Open the Morning Dossier ↗','dossier')));
 }
@@ -508,21 +518,32 @@ function verificationBlock(interactive = false) {
   }
   return block;
 }
-function sourcePanel(source, other, kind) {
-  if (source === null) return p('Original unavailable: current bytes could not be matched to the proposal hash.', 'notice');
-  const comparison = other?.split(/\r?\n/) ?? [];
-  return el('pre','code',source.split(/\r?\n/).map((line,i)=>el('span',other !== null && comparison[i] !== line ? kind : '',line || ' ')));
+function sourceComparison(original, candidate) {
+  if (original === null) return el('div','',p('Original unavailable: the current source does not match the saved proposal hash. The proposed source is shown without comparison.', 'notice'),
+    el('pre','source-unmatched',candidate));
+  const { rows, alignmentLimited } = alignSource(original,candidate);
+  const line = (entry, mark) => entry === null ? null : el('div','source-line',
+    el('span','source-line-number',`${mark} ${entry.number}`),el('code','',entry.text || ' '));
+  const result = table(['Original source','Proposed source'],rows.map(row=>[
+    el('div',row.changed && row.original ? 'removed' : '',line(row.original,row.changed ? '−' : '')),
+    el('div',row.changed && row.candidate ? 'added' : '',line(row.candidate,row.changed ? '+' : ''))
+  ]));
+  result.classList.add('source-comparison');
+  result.tabIndex = 0;
+  result.setAttribute('role','region');
+  result.setAttribute('aria-label','Original and proposed source comparison');
+  return el('div','',alignmentLimited ? p('Large changed block: only the matching beginning and ending lines are aligned.','lede') : null,result);
 }
 function proposals(showCode) {
-  return data.repair?.proposals.length ? data.repair.proposals.map(item=>el('section','section',p(category(item.category),'eyebrow'),el('h3','',`Proposal ${short(item.id)}`),
+  return data.repair?.proposals.length ? data.repair.proposals.map(item=>el('section','case-panel forensic-proposal',p(category(item.category),'eyebrow'),el('h3','',item.target),
     stamp(item.category==='auth' && data.verification?.report ? labelFor(data.verification.report.verdict) : 'Proposed · Pending verification'),
-    p(`${item.target} · Proposal ${item.id} · Revision ${data.revision}`,'meta'),
-    p(`Original SHA-256 ${item.originalHash} · Candidate SHA-256 ${item.candidateHash}`,'meta'),p(item.cause),p(item.explanation,'lede'),
-    showCode && el('div','code-grid',el('div','',el('h3','','Original'),sourcePanel(item.original,item.replacement,'removed')),
-      el('div','',el('h3','','Proposed'),sourcePanel(item.replacement,item.original,'added'))))) : p('No accepted proposal in the linked records.', 'notice');
+    p(item.cause),p(item.explanation,'lede'),
+    el('details','case-details',el('summary','','Proposal receipt'),p(`Proposal ${item.id} · Revision ${data.revision}`,'meta'),
+      p(`Original SHA-256 ${item.originalHash} · Candidate SHA-256 ${item.candidateHash}`,'meta')),
+    showCode ? el('details','case-details',el('summary','','Compare original and proposed source'),sourceComparison(item.original,item.replacement)) : null)) : p('No accepted proposal in the linked records.', 'notice');
 }
 function lab() {
-  return el('div','',heading('05 / FORENSIC LABORATORY','Repairs under glass','Review proposed source and independently recorded semantic checks. Highlighted rows differ at the same line position; this is not an applicable patch.'),proposals(true),verificationBlock(true));
+  return el('div','',heading('05 / FORENSIC LABORATORY','Repairs under glass','Read the saved proposal and independent semantic checks. Matching lines are aligned; removals and additions are marked − and +. This is a read-only comparison, not an applicable patch.'),proposals(true),verificationBlock(true));
 }
 function recovery() {
   const events = [];
@@ -597,7 +618,8 @@ function render(focus = false) {
     if (anchor.hash === `#${page}`) anchor.setAttribute('aria-current','page'); else anchor.removeAttribute('aria-current');
   }
   const builders = { headquarters:overview, atlas, cases:()=>cases(arg), locker, lab,
-    watch:()=>el('div','',heading('06 / NIGHT WATCH','The night watch ledger','Omega checkpoint state and supervisor accounting.'),recovery()),
+    watch:()=>el('div','',heading('06 / NIGHT WATCH','The night watch ledger','Saved checkpoints and supervisor accounting for the selected headquarters evidence.'),
+      data.nightWatch ? nightWatchSection(data.nightWatch) : p('No separate Night Watch service report is linked to this selection. The workflow checkpoint history below is not an overnight run.','lede'),recovery()),
     dossier:()=>{
       const download = el('a','action','Export report JSON'); download.href='/api/report.json'; download.download='chronoguard-dossier.json';
       return el('div','',el('div','tools',btn('Print / Save as PDF',()=>window.print()),download),dossier());
@@ -620,6 +642,9 @@ archiveIntro();
 window.addEventListener('beforeprint',()=>{ if (data) document.querySelector('#print').replaceChildren(dossier(true)); });
 try {
   const response = await fetch('/api/report.json', { redirect:'error' });
+  for (const link of document.querySelectorAll('[data-dashboard-extra]')) {
+    link.hidden = response.headers.get(`X-Chronoguard-${link.dataset.dashboardExtra}`) !== 'available';
+  }
   if (!response.ok) throw new Error('Snapshot unavailable');
   data = await response.json();
   notice.textContent = data.notices.join(' ');

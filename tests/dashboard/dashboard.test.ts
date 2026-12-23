@@ -70,6 +70,53 @@ test("HTTP serves only fixed local routes; malicious data stays JSON", async t =
   assert.equal((await get("/api/report.json", "GET", { host: "foreign.test" })).status, 403);
   assert.equal((await get("/api/report.json", "GET", { origin: "http://foreign.test" })).status, 403);
   for (const path of ["/api/report.json?job=other", "/%2e%2e/.env", "/.chronoguard-runtime/a.sqlite", "/../README.md"]) assert.equal((await get(path)).status, 404);
+  assert.equal((await get("/investigation")).status, 404);
+  assert.equal((await get("/api/campaign.json")).status, 404);
+  assert.equal((await get("/api/investigation.json")).status, 404);
   assert.equal((await get("/app.js", "HEAD")).body, "");
   assert.doesNotMatch((await get("/app.js")).body, /\.innerHTML\b|insertAdjacentHTML/);
+});
+
+test("integrated dossier uses a separate fixed scope and keeps headquarters intact", async t => {
+  const server = dashboardServer(0, { detection: unknown }, async () => ({ notices: [] }) as never, { dossier: unknown, campaign: true, agent: { mission: { revision: "0".repeat(40), mode: "local-3b" } } });
+  server.listen(0, "127.0.0.1");
+  t.after(() => { server.close(); });
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  assert.match(await (await fetch(url)).text(), /Bureau Headquarters/);
+  assert.match(await (await fetch(`${url}/investigation`)).text(), /href="\/#headquarters"/);
+  const headquarters = await fetch(`${url}/api/report.json`);
+  assert.equal(headquarters.headers.get("x-chronoguard-dossier"), "available");
+  assert.deepEqual(await headquarters.json(), { notices: [] });
+  const dossier = await fetch(`${url}/api/investigation.json`);
+  assert.equal(dossier.status, 409);
+  assert.match(String(dossier.headers.get("content-security-policy")), /connect-src 'self'/);
+  assert.equal((await fetch(`${url}/api/investigation.json?id=${unknown}`)).status, 404);
+  assert.equal((await fetch(`${url}/api/investigation.json`, { method: "POST" })).status, 405);
+  assert.equal(headquarters.headers.get("x-chronoguard-campaign"), "available");
+  assert.equal(headquarters.headers.get("x-chronoguard-agent"), "available");
+  assert.equal((await fetch(`${url}/agent-results`)).status, 200);
+  assert.equal((await fetch(`${url}/api/agent-results.json`)).status, 409);
+  assert.equal((await fetch(`${url}/api/agent-results.json?mode=fixture`)).status, 404);
+  assert.equal((await fetch(`${url}/api/agent-results.json`, { method: "POST" })).status, 405);
+  assert.equal((await fetch(`${url}/campaign`)).status, 200);
+  const campaign = await fetch(`${url}/api/campaign.json`);
+  assert.equal(campaign.status, 200);
+  const index = await campaign.json() as { total: number; verified: number; cases: { key: string; status: string }[] };
+  assert.equal(index.total, 30);
+  assert.equal(new Set(index.cases.map(row => row.key)).size, 30);
+  assert.equal(index.verified, index.cases.filter(row => row.status === "verified").length);
+  assert.doesNotMatch(JSON.stringify(index), /[a-f0-9]{64}/);
+  assert.equal((await fetch(`${url}/campaign/early-duplicate-daily`)).status, 200);
+  const fixture = await (await fetch(`${url}/api/campaign/early-duplicate-daily.json`)).json() as { mode: string };
+  assert.equal(fixture.mode, "campaign-fixture");
+  for (const path of [`/api/campaign/${unknown}.json`, "/api/campaign/early-duplicate-daily.json?ref=other", "/campaign/not-a-fixture"])
+    assert.equal((await fetch(`${url}${path}`)).status, 404);
+  for (const path of ["/api/campaign.json", "/api/campaign/early-duplicate-daily.json", "/api/agent-results.json", "/api/investigation.json"]) {
+    assert.equal((await fetch(`${url}${path}`, { headers: { origin: "http://foreign.test" } })).status, 403);
+    const head = await fetch(`${url}${path}`, { method: "HEAD" });
+    assert.notEqual(head.status, 404);
+    assert.equal(await head.text(), "");
+    assert.equal(head.headers.get("cache-control"), "no-store");
+  }
 });

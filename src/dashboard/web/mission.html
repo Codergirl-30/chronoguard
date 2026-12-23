@@ -6,19 +6,23 @@
   <title>ChronoGuard — Calendar Investigation</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/mission.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to investigation</a>
   <header class="bureau-header">
-    <a class="brand" href="/"><img src="/mark.svg" width="34" height="34" alt=""><span><strong>CHRONOGUARD</strong><small>THE MIDNIGHT BUREAU</small></span></a>
-    <a class="workspace-link eyebrow" href="/api/report.json">Evidence JSON ↗</a>
+    <a class="brand" href="/#headquarters"><img src="/mark.svg" width="34" height="34" alt=""><span><strong>CHRONOGUARD</strong><small>THE MIDNIGHT BUREAU</small></span></a>
+    <a id="headquarters-link" class="workspace-link eyebrow" href="/#headquarters" hidden>Headquarters</a>
+    <a id="evidence-link" class="case-header-link eyebrow" href="/api/report.json">Evidence JSON ↗</a>
   </header>
-  <main id="main" tabindex="-1">
-    <div id="notice" role="status">Reading the calendar mission checkpoint…</div>
+  <main id="main" class="investigation-main" tabindex="-1">
+    <div id="notice" role="status">Reading the saved investigation…</div>
     <article id="view">
-      <p class="eyebrow">Case file / UTC billing renewals</p>
-      <h1>Calendar Investigation</h1>
+      <header class="case-header">
+        <p id="case-kicker" class="eyebrow">ChronoGuard / Investigation dossier</p>
+        <a id="campaign-back" class="case-back" href="/campaign" hidden>← All campaign fixtures</a>
+        <h1 id="case-title">Calendar Investigation</h1>
+      </header>
       <div id="evidence"></div>
       <noscript>This view requires JavaScript. Open Evidence JSON to inspect the saved mission.</noscript>
     </article>

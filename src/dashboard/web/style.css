@@ -55,5 +55,70 @@ html{scroll-padding-block-start:88px}
 .fingerprint-actions .meta{margin:0}
 .exhibit-copy{padding:4px 8px;font:11px/1.5 var(--mono)}
 @media(max-width:590px){html{scroll-padding-block-start:76px}.hero-explanation{max-width:40ch}}
+/* Mission dossiers share the bureau palette without the exhibit-sized headings. */
+.bureau-header [hidden]{display:none}
+.bureau-header .case-header-link{margin-left:auto;text-align:right}
+.bureau-header .workspace-link:not([hidden])+.case-header-link{margin-left:0}
+@media(max-width:590px){.bureau-header .case-header-link{font-size:9px;letter-spacing:0}}
+.investigation-main{background:radial-gradient(ellipse at 78% 0%,#2b3025,transparent 34rem)}
+.investigation-main #view:not([data-page=headquarters]){max-width:1240px;padding-top:clamp(28px,5vw,64px)}
+.case-header h1{font-size:clamp(32px,5vw,62px);max-width:24ch;margin-bottom:0}
+.investigation-main #evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px;align-items:start}
+.investigation-main #evidence>*{grid-column:1/-1;min-width:0}
+.investigation-main #evidence>.case-half{grid-column:auto}
+.case-overview,.case-card-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.case-overview{justify-content:flex-start;padding-bottom:8px;color:var(--muted)}
+.case-overview p,.case-card-heading h3,.case-panel p:last-child{margin:0}
+.case-panel,.case-details{border:1px solid var(--border);border-radius:8px;background:#1b211a}
+.case-panel{padding:clamp(14px,2.5vw,26px)}
+.case-panel h2{font-size:clamp(23px,3vw,30px);margin-bottom:16px}
+.case-panel h3{font-size:19px;line-height:1.2}
+.case-panel>p{max-width:74ch}
+.case-metrics,.case-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.case-metric{background:#242b22;border:1px solid var(--border);border-top:2px solid var(--brass);border-radius:5px;padding:clamp(12px,2vw,20px)}
+.case-muted,.case-timeline time,.case-values dt{color:var(--muted)}
+.case-metric-note{margin-top:12px;font-size:13px}
+.case-number{font:clamp(34px,5vw,55px)/1.05 var(--serif);font-variant-numeric:tabular-nums;margin:12px 0 4px}
+.case-badge{display:inline-block;border:1px solid #766849;border-radius:999px;padding:3px 9px;font:12px/1.35 var(--sans);color:#e1c791;background:#3b3224}
+.case-positive{color:#b5dbbc;background:#253b2b;border-color:#57765d}
+.case-negative{color:#ffc0b3;background:#432b25;border-color:#88594d}
+.case-values{grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 0;padding:10px 12px;border-left:2px solid var(--brass);background:#252a22;border-radius:0 4px 4px 0}
+.case-values dt{font-size:12px}
+.case-values dd{margin:2px 0 0;font-weight:550;overflow-wrap:anywhere}
+.case-timeline{margin:0;padding:0 0 0 20px;list-style:none;border-left:1px solid #766849}
+.case-timeline li{position:relative;padding-bottom:16px}
+.case-timeline li:last-child{padding-bottom:0}
+.case-timeline li::before{content:"";position:absolute;top:8px;left:-24px;width:7px;height:7px;border:1px solid var(--brass);background:var(--ink);transform:rotate(45deg)}
+.case-timeline p,.case-decision p{margin:6px 0 0}
+.case-timeline time{font-size:12px}
+.case-decision+.case-decision{margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
+.case-details{padding:0 14px}
+.case-details summary{padding:10px 0;color:#e1c791}
+.case-details[open]{padding-bottom:12px}
+.case-details .case-details,.case-timeline .case-details{margin-top:8px}
+.case-details .meta{margin:6px 0}
+.case-observations{display:grid;gap:6px}
+.case-observations .case-values{margin:0}
+.case-panel a{color:#e1c791;text-underline-offset:3px}
+.case-panel ul{margin:0;padding-left:20px}
+.forensic-proposal{margin-block:16px}
+.forensic-proposal .case-details{margin-top:8px}
+.paper .forensic-proposal,.paper .case-details{background:#e8dfcb;border-color:#b8ab90}
+.paper .case-details summary{color:#5c4528}
+.source-comparison table{table-layout:fixed;min-width:34rem}
+.source-comparison td{padding:0;width:50%}
+.source-comparison td+td{border-left:1px solid var(--border)}
+.source-line{display:grid;grid-template-columns:4ch minmax(0,1fr);gap:8px;padding:3px 8px;font:12px/1.5 var(--mono)}
+.source-line-number{color:var(--muted);text-align:right;white-space:nowrap}
+.source-line code{white-space:pre-wrap;overflow-wrap:anywhere}
+.source-unmatched{padding:8px 12px;background:var(--ink)}
+.case-back{display:inline-block;margin-bottom:8px;color:var(--brass)}
+.case-back[hidden]{display:none}
+.case-campaign-index{display:grid;gap:12px}
+.case-campaign-list{padding:0!important;list-style:none}
+.case-campaign-list li{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:8px 0}
+.case-campaign-list li+li{border-top:1px solid var(--border)}
+@media(max-width:720px){.investigation-main #evidence{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:450px){.case-metrics,.case-values{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 @media print{@page{margin:14mm}.bureau-header,.intro,#notice,#view,.skip{display:none!important}.shell,main,.print-only{display:block;padding:0;margin:0}body,.paper{background:#fffaf0;color:#171a13;font-size:10pt}.paper{padding:0}h1{font-size:32pt}h2,h3{break-after:avoid}.paper tr{break-inside:avoid}.paper thead{display:table-header-group}.table-wrap{overflow:visible}.paper section{break-before:auto}.paper .mono{font-size:8pt}*,*::before,*::after{animation:none!important;transition:none!important}}

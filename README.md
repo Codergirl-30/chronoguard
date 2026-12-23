@@ -359,22 +359,64 @@ mock response into a real job. A response lost between provider execution and pr
 cannot be recovered by this supervisor. The existing reservation remains accounted for and an accepted,
 persisted proposal is never requested again. This is not exactly-once provider execution.
 
-## The Midnight Bureau (Phase 7)
+## The Midnight Bureau dashboard
 
-The dashboard accepts only explicitly selected local jobs. Supply the detection ID and optionally
-its related repair and verification IDs. With the inputs preserved on this machine, for example:
+### Fresh checkout: headquarters and the 30-fixture archive
+
+Use Node 24, npm and Git. Run these PowerShell commands from a fresh checkout of this revision.
+They create new **synthetic** evidence locally; no private runtime, model credentials, or hosted
+services are needed. Stop if any command fails. If a run is interrupted, follow the
+[campaign recovery instructions](docs/temporal-reliability.md#reproduce-without-historical-data)
+instead of deleting its checkpoint.
 
 ```powershell
+npm ci --ignore-scripts
 $env:TSX_DISABLE_CACHE = '1'
-node --import tsx src/dashboard/server.ts --detection 146387c7c4b9173996904c0deaac96c87075d5adc768907c190892c2f1d76ab6 --repair a966cf95e4d3a2caa306c89db081756e3f40089e889ff3a7f4b1281026c0a04b --verification c4214662ee9850fcdf9edbd71869a5149b844bce8a069768798a6caa57c16b7e
-node --import tsx --test tests/dashboard/dashboard.test.ts
+$revision = git rev-parse --verify HEAD
+$detection = node --import tsx src/orchestration/cli.ts start --from 2027-01-01 --to 2028-12-31 --reference 2027-07-01 --seed 42 --revision $revision --json | ConvertFrom-Json
+$expanded = node --import tsx src/mission/iso-week-cli.ts --expanded --label temporal-review-01 | ConvertFrom-Json
+$lordHowe = node --import tsx src/mission/iso-week-cli.ts --follow-up $expanded.id | ConvertFrom-Json
+$daily = node --import tsx src/mission/iso-week-cli.ts --follow-up $lordHowe.id | ConvertFrom-Json
+node --import tsx src/mission/temporal-backlog-cli.ts
+node --import tsx src/dashboard/server.ts --detection $detection.jobId --campaign --dossier $daily.id
 ```
 
-Open `http://127.0.0.1:4780` after starting the server (or select a different `--port`). Replace the
-example IDs for other investigations. In **Morning Dossier**, use **Print / Save as PDF** or
+Open `http://127.0.0.1:4780/`. The bureau index links to **Temporal campaign**, which should
+show **30 of 30** verified fixtures, and **Investigation dossier**, which shows the Lord Howe
+baseline (3 mismatches) and candidate (0) across 8 cases. These are new local receipts, not
+copies of the historical campaign. Forensic Lab and Night Watch remain navigable, but linked
+proposals, a completed watch, and model-backed agent receipts are not supplied by this replay.
+The [published Morning Dossier](docs/NIGHT-SHIFT.md) documents the separate historical evidence.
+
+### Existing local evidence
+
+The dashboard accepts only explicitly selected local jobs. Supply the detection ID and optionally
+its related repair and verification IDs. If you already have matching saved records, set
+`$detectionId`, `$repairId` and `$verificationId` from their saved reports. Omit the optional
+flags for records you do not have.
+
+```powershell
+node --import tsx src/dashboard/server.ts --detection $detectionId --repair $repairId --verification $verificationId
+```
+
+Open `http://127.0.0.1:4780/` after starting the server (or select a different `--port`). In **Morning Dossier**, use **Print / Save as PDF** or
 **Export report JSON**. The server binds only to IPv4 loopback, rejects cross-origin/foreign Host
-requests, serves fixed assets only, and exposes only a projected report for the startup selection.
-It is not an authenticated multi-user service. Keep it local to a trusted OS account and checkout.
+requests, and serves allowlisted assets and projected reports only. It is not an authenticated multi-user
+service. Keep it local to a trusted OS account and checkout.
+
+To connect the bureau to other retained evidence on the same port, add any of these options to the
+`--detection` launch. The bureau index links to each selected scope:
+
+- `--campaign` opens the 30-fixture campaign catalogue. It checks saved local receipts; unavailable
+  records are labelled rather than recreated. Four fixtures share a workflow and its metric totals.
+- `--dossier ID` opens one separately selected temporal investigation without replacing headquarters.
+- `--calendar-revision FULL_SHA --calendar-mode local-3b` opens the committed calendar agent turns.
+  Add `--agent-runtime DIRECTORY` only if those saved turn receipts are in another local runtime
+  directory. This is a startup-only selection; no request can change the directory or the mission.
+
+The campaign is deterministic fixture evidence, not model-backed agent work. The calendar mission
+shows committed agent decisions separately from the independent check; neither scope applies repairs.
+The standalone `--iso-week` and `--calendar-revision` modes still work without a detection selection.
 
 The dashboard opens closed SQLite snapshots in immutable read-only mode, validates persisted job
 checksums and relationships, and refuses snapshots with active journal sidecars or detected changes
@@ -382,7 +424,7 @@ while reading. Close workers before refreshing. The latest retained checkpoint a
 accounting are shown; previous checkpoints or recovery events that were never retained are not
 reconstructed. The Chronoscope groups evidence by UTC date and preserves each reproduction's zone.
 Repair text is rendered as text, never applied or executed. Original source appears only when its hash
-matches the proposal. Source highlighting compares line positions; it is not a patch. Verification
+matches the proposal. Source comparison aligns matching lines and marks additions and removals; it is not a patch. Verification
 counts include overlap between replay and detection coverage and do not certify isolated execution.
 
 ## Autonomous investigation campaign (Phase 8A)
