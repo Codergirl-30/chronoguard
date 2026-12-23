@@ -1,21 +1,15 @@
-# ChronoGuard — three-minute demo
+# ChronoGuard — three-minute Night Shift demo
 
-**Pitch:** ChronoGuard turns a time-dependent regression into a reproducible case, an evidence-based agent handoff, and an independently checked correction. The example is synthetic UTC billing; no customer data or production tools are involved.
+**Pitch:** Turn a clock-change defect into a repeatable case, reject a plausible correction with a specific counterexample, and show how a replacement worker resumes without repeating committed work.
 
-Before recording, use a clean candidate checkout, Node 24, native Git, and dependencies installed with `npm ci --ignore-scripts`. From that checkout use the [calendar rehearsal commands](../README.md#calendar-mission-investigate-hand-off-verify). Use a revision with no existing fixture checkpoint for the handoff shot. If the checkpoint is already complete, show its saved receipts instead of deleting or pretending to replay it. No credentials are required. Do not show machine paths, tokens, private repository history, or hosted controls.
+**Before recording:** Follow the [clean replay commands](NIGHT-SHIFT.md#reproduce-the-30-case-campaign). Prepare the Lord Howe dashboard, clean recovery test output and the [public Actions run](https://github.com/DivyanshiA3011/chronoguard/actions/runs/51266329347). Use a bounded capture area or crop private machine paths, approval cards and account information. Label prerecorded test output as such; do not imply the overnight watch or the 30-case run occurred during the video.
 
-| Time | Show | Say |
-| --- | --- | --- |
-| 0:00–0:35 | Calendar dashboard: baseline mismatch and control. | “Adding a billing month to January 31 can skip February. The renewal date is compared to a separate calendar oracle. A mid-month input passes, so the problem is not all renewals.” |
-| 0:35–1:15 | Investigator receipt at handoff, then finish the fixture and refresh. | “Omega ran an investigator role that selected a non-leap-century probe. The investigator committed before process exit; the next launcher process continued at review. This recording uses scripted fixture decisions inside Omega, not hosted model inference.” |
-| 1:15–2:00 | Reviewer receipt and follow-up rows. | “The reviewer received those observations and proposed a target-month clamp. It can select a reviewed rule; it cannot execute generated code. These are two distinct turn receipts.” |
-| 2:00–2:40 | Independent oracle verdict and counts. | “The verifier checks the proposed rule against the oracle on the original cases, passing controls, and held-out dates. Report the counts shown on screen. The rule is verified in this suite, not deployed.” |
-| 2:40–3:00 | Sonar gate and evidence JSON. | “The evidence is inspectable locally. Sonar measures repository quality, not whether this candidate rule is correct. If the gate is unavailable for this revision, we show it as unavailable. The longer offline Night Watch is scheduler evidence, not six hours of model activity.” |
+| Time | Show and say |
+| --- | --- |
+| 0:00–0:30 | **Tirion:** Show the task and a sanitized excerpt of the research-to-verification sequence. “Tirion coordinated the investigation and tracked evidence. The 30-case verification ran locally and deterministically through Omega; this was not 30 live model runs.” |
+| 0:30–1:15 | **Counterexample:** Show baseline **3/8 mismatches** in the Lord Howe daily dashboard. Point to `02:15`: matching only exact labels dropped the job altogether. The refined rule emits once at the transition and preserves ordinary matches; show **0/8 mismatches**. |
+| 1:15–1:55 | **Omega recovery:** Show the separate test receipt: deliberate `SIGKILL`, baseline checkpoint retained, candidate runs on restart, `replayedBaseline: false`. “This was a controlled recovery test. The dashboard reads a closed ledger; it does not run repairs.” |
+| 1:55–2:30 | **Night Watch:** Show the sanitized time split and two local agent decisions. “Ten scheduled tasks finished. The watch recorded 66.497 seconds active and over six hours waiting. Its local reviewer proposed rollover and the oracle rejected it. That is not an endurance qualification or a verified repair.” |
+| 2:30–3:00 | **Published proof:** Show both green Actions jobs and the same-SHA SonarQube gate, **83.1%** coverage versus **80%** required on new code. “The gate measures repository quality. Fixture checks verify only their modeled behavior; no repair was deployed.” |
 
-## Submission checks
-
-- Rehearse from a clean checkout. Confirm the investigator receipt is unchanged between handoff and completed review, and capture the actual oracle verdict. Do not present the fixture as hosted collaboration.
-- For the submission revision, run `npm run test:coverage` and confirm the LCOV file contains TypeScript source paths. For a separately approved hosted analysis, match the GitHub push SHA, LCOV artifact SHA, and Sonar analysis SHA. Import the exact analysis via the [quality evidence procedure](../README.md#sonarqube-cloud-repository-quality-evidence-phase-8b) and confirm the same gate appears in the dashboard. `ERROR`, `WARN`, `NONE`, stale evidence and missing evidence are not passing results. A local LCOV pass is not a hosted gate; label a manually imported gate accordingly.
-- For a successful Ollama or separately approved hosted mission, show two distinct committed Omega receipts and the actual verification verdict. Label the provider route on screen; if only the scripted fixture worked, keep the fixture label. Provider rejections and held reservations are not a verified correction or proof of billing. Do not replay a held turn.
-- Check the [organizer's qualifying requirements](https://www.wemakedevs.org/hackathons/nightshift) before submission. The short calendar demo and staged recovery are not the six-hour unattended run log. Use the separate qualifying log only if a real run meets the requirement; never pad the log or infer agent activity from elapsed time.
-- Review the recording and exported material before any approved publication. Keep the video to three minutes and omit credentials, private history, and local runtime files.
+Review any recorded footage for account details, paths, private notifications, runtime identifiers and tokens before submitting. The package contains an outline, not a recorded video. See the [Morning Dossier](NIGHT-SHIFT.md) for evidence and exclusions.

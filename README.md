@@ -7,6 +7,10 @@ but never applies or executes them. Independent candidate verification currently
 restricted authentication contract for Tirion proposals. The separate calendar mission below can
 verify a named billing rule; it does not accept generated billing or scheduling source.
 
+## Night Shift submission
+
+Start with the [final Morning Dossier](docs/NIGHT-SHIFT.md) for the sanitized logs, exact-revision results, and what the runs do **not** establish. Use the [offline replay commands](docs/NIGHT-SHIFT.md#reproduce-the-30-case-campaign) and the [three-minute recording outline](docs/DEMO.md). The replay needs Node 24 and locked npm dependencies, but no provider credentials or live model.
+
 ## Start here: offline Night Watch rehearsal
 
 Use a clean checkout, Node.js 22.18+ (Node 24 is used in CI), npm, and a native Git executable. Install
@@ -518,8 +522,9 @@ node --import tsx src/dashboard/server.ts --detection $detectionId --watch $watc
 
 For the dashboard, choose a detection ID at the watch revision; completed detection IDs appear in
 `investigations[].detection` in the report. The export writes `events.jsonl` and `morning-dossier.json`
-under `runs/night-watch-<id>/` only when requested, without overwriting an existing export. `/runs/`
-is Git-ignored. Review both files for publication, including identifiers, timestamps, and imported
+under `runs/night-watch-<id>/` only when requested, without overwriting an existing export. Raw exports
+remain Git-ignored; only the two explicitly reviewed [submission logs](docs/NIGHT-SHIFT.md#evidence-at-a-glance)
+are tracked under `runs/`. Review any export for identifiers, timestamps, and imported
 project metadata. If publication is explicitly approved, stage only the selected files, never the
 whole `runs/` directory:
 
