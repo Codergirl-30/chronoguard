@@ -53,7 +53,7 @@ function observations(report) {
 }
 
 function renderIsoWeek(report) {
-  const progress = section("ISO week investigation");
+  const progress = section(report.investigation ?? "ISO week investigation");
   progress.append(el("p", `${report.status} · ${report.verdict} · ${report.runs} worker start(s)`, "stamp"),
     el("p", "Interactive investigation; deterministic Omega verification. No repair was applied.", "lede"),
     el("p", `Investigation ${report.id} · Trace ${report.traceId}`, "meta"));
@@ -66,6 +66,13 @@ function renderIsoWeek(report) {
     const { result } = receipt;
     results.append(el("p", `${result.mismatches} mismatches across ${result.cases} cases · ${receipt.at}`),
       el("p", `Stage checkpoint ${receipt.checkpoint} · Oracle ${result.oracleFingerprint}`, "meta"));
+    for (const decision of result.decisions ?? []) {
+      results.append(el("p", `${decision.rule} · ${decision.verdict}`));
+      if (decision.counterexample) {
+        const row = decision.counterexample;
+        results.append(el("p", `${row.input}: draft ${row.actual ?? "rejected"}; expected ${row.expected ?? "rejected"}.`));
+      }
+    }
     for (const row of result.observations) {
       results.append(el("p", `${row.input}: observed ${row.actual ?? "rejected"}; expected ${row.expected ?? "rejected"}.`));
     }
@@ -74,7 +81,7 @@ function renderIsoWeek(report) {
   const list = el("ul");
   for (const source of report.citations) {
     const row = el("li");
-    for (const [text, url] of [[`${source.project} issue`, source.issue], ["Official documentation", source.documentation]]) {
+    for (const [text, url] of [[`${source.project} report`, source.issue], ...(source.documentation === source.issue ? [] : [["Supporting reference", source.documentation]])]) {
       const link = el("a", text);
       link.href = url;
       row.append(link, document.createTextNode(" "));
